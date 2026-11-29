@@ -163,7 +163,13 @@ export default Plugin.define({
       } catch {
         /* events are optional; the page still works on open */
       }
-      onCleanup(() => unsubscribe?.());
+      const timer = setInterval(() => {
+        void api.refreshStatus().catch(() => undefined);
+      }, 15_000);
+      onCleanup(() => {
+        unsubscribe?.();
+        clearInterval(timer);
+      });
     });
 
     ctx.add(SettingsPage, {
@@ -211,9 +217,17 @@ export default Plugin.define({
             </div>
           }
         >
-          <Show when={api.error()}>
-            <ui.SettingsSection footer={<span>{api.error()}</span>}>
-              <ui.SettingsRow id="error" title={api.error() ?? ""}>
+          <Show when={[...(api.error() ? [api.error()!] : []), ...(api.status()?.fileErrors ?? [])].length > 0}>
+            <ui.SettingsSection
+              footer={
+                <ul style={{ margin: "0", "padding-left": "18px" }}>
+                  {[...(api.error() ? [api.error()!] : []), ...(api.status()?.fileErrors ?? [])].map((line) => (
+                    <li>{line}</li>
+                  ))}
+                </ul>
+              }
+            >
+              <ui.SettingsRow id="error" title={api.error() ?? api.status()?.fileErrors?.[0] ?? ""}>
                 <span />
               </ui.SettingsRow>
             </ui.SettingsSection>

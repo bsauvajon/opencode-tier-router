@@ -47,3 +47,17 @@ test("reprend la dépense écrite par un autre processus", async () => {
   writer.record({ id: "other-process", at: Date.now(), costUsd: 0.3 });
   expect(reader.snapshot().todayUsd).toBeCloseTo(0.3);
 });
+
+test("agrège la dépense par jour sur une fenêtre", async () => {
+  const path = join(dir(), "spend.jsonl");
+  const l = await openLedger(path);
+  const now = Date.now();
+  l.record({ id: "a", at: now, costUsd: 0.2 });
+  l.record({ id: "b", at: now - 86_400_000, costUsd: 0.5 });
+  l.record({ id: "c", at: now - 10 * 86_400_000, costUsd: 9 });
+  const daily = l.daily(7, now);
+  expect(daily).toHaveLength(7);
+  const spent = daily.filter((day) => day.usd > 0);
+  expect(spent).toHaveLength(2);
+  expect(spent.reduce((total, day) => total + day.usd, 0)).toBeCloseTo(0.7);
+});

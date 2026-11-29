@@ -24,11 +24,16 @@ export interface LastDecision {
   confidence?: number;
 }
 
+export interface DailySpend {
+  day: string;
+  usd: number;
+}
+
 export interface StatusPayload {
   mode: string;
   routingActive: boolean;
   lastDecision: LastDecision | null;
-  spend: Spend;
+  spend: Spend & { daily?: DailySpend[] };
   lastDecisions: LastDecision[];
   fileErrors: string[];
   optionsIgnored: boolean;
@@ -49,13 +54,17 @@ export function createApi(ctx: Context) {
 
   const rpc = () => ctx.client.rpc(TierRouterRpc) as any;
 
+  const refreshStatus = async (): Promise<void> => {
+    setStatus((await rpc().status({})) as StatusPayload);
+  };
+
+  /** Reloads everything, but never discards an unsaved draft. */
   const refresh = async (): Promise<void> => {
     const [loaded, state] = await Promise.all([rpc().getConfig({}), rpc().status({})]);
-    setConfig(loaded.config as RouterConfig);
+    if (!dirty()) setConfig(loaded.config as RouterConfig);
     setModels((loaded.models ?? []) as ModelOption[]);
     setStatus(state as StatusPayload);
     setError(loaded.errors?.[0] ?? null);
-    setDirty(false);
   };
 
   const patch = (next: Partial<RouterConfig>): void => {
@@ -129,6 +138,7 @@ export function createApi(ctx: Context) {
     busy,
     probe,
     refresh,
+    refreshStatus,
     patch,
     patchNested,
     save,

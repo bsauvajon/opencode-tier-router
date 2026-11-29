@@ -47,6 +47,7 @@ export function fakeDeps(options: FakeDepsOptions): RouterDeps & { calls: number
   const ledger: SpendLedger = {
     record() {},
     snapshot: () => options.spend ?? { todayUsd: 0, monthUsd: 0 },
+    daily: () => [],
   };
   const deps = {
     calls: 0,

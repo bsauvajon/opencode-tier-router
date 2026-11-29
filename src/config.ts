@@ -86,8 +86,8 @@ export function parseConfigObject(options: unknown): RouterConfig {
   return {
     
       providers,
-      aliasID: typeof raw.aliasID === "string" ? raw.aliasID : "auto",
-      sourceModelID: typeof raw.sourceModelID === "string" ? raw.sourceModelID : "glm-5.3-flash",
+      aliasID: "auto",
+      sourceModelID: "glm-5.3-flash",
       mode: mode as Mode,
       tiers: parseTiers(raw.tiers) ?? DEFAULT_TIERS.map((tier) => ({ ...tier })),
       classifier: {
@@ -114,11 +114,8 @@ export function parseConfigObject(options: unknown): RouterConfig {
       },
       downgradeDelta: numberOr(raw.downgradeDelta, "downgradeDelta", 1),
       fallbackTier: typeof raw.fallbackTier === "string" ? raw.fallbackTier : "quick",
-      decisionsLogPath:
-        typeof raw.decisionsLogPath === "string"
-          ? raw.decisionsLogPath
-          : join(DEFAULT_DIR, "decisions.jsonl"),
-    ledgerPath: typeof raw.ledgerPath === "string" ? raw.ledgerPath : join(DEFAULT_DIR, "spend.jsonl"),
+      decisionsLogPath: join(DEFAULT_DIR, "decisions.jsonl"),
+      ledgerPath: join(DEFAULT_DIR, "spend.jsonl"),
   } as RouterConfig;
 }
 

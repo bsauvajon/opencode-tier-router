@@ -89,10 +89,11 @@ export function TiersEditor(props: { api: Api; ui: Ui; t: (key: string) => strin
               <props.ui.Select
                 label={props.t("tiers.variant")}
                 value={tier.variant ?? "none"}
-                options={[
-                  { value: "none", label: props.t("tiers.none") },
-                  ...variantsOf(tier.model).map((variant) => ({ value: variant, label: variant })),
-                ]}
+                options={
+                  variantsOf(tier.model).length === 0
+                    ? [{ value: "none", label: props.t("tiers.none") }]
+                    : variantsOf(tier.model).map((variant) => ({ value: variant, label: variant }))
+                }
                 onChange={(value) => update(index(), { variant: value === "none" ? null : value })}
               />
               <props.ui.Button

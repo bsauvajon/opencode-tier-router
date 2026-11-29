@@ -8,16 +8,8 @@ const money = (value: number | undefined): string =>
 /** Read-only headline: routing state, last decision, spend. */
 export function StatusBlock(props: { api: Api; ui: Ui; t: (key: string) => string }) {
   const status = () => props.api.status();
-  const daily = () => {
-    const entries = status()?.lastDecisions ?? [];
-    const buckets = new Map<string, number>();
-    for (const entry of entries) {
-      if (!entry.at) continue;
-      const day = entry.at.slice(0, 10);
-      buckets.set(day, (buckets.get(day) ?? 0) + 0);
-    }
-    return [...buckets.keys()].sort().slice(-7);
-  };
+  const daily = () => status()?.spend.daily ?? [];
+  const peak = () => Math.max(0.000001, ...daily().map((day) => day.usd));
 
   return (
     <props.ui.SettingsSection title={props.t("section.state")}>
@@ -43,7 +35,22 @@ export function StatusBlock(props: { api: Api; ui: Ui; t: (key: string) => strin
         </span>
       </props.ui.SettingsRow>
       <props.ui.SettingsRow id="state-days" title={props.t("state.days")}>
-        <span>{daily().join(" · ") || "—"}</span>
+        <div style={{ display: "flex", gap: "4px", "align-items": "flex-end", height: "36px" }}>
+          <For each={daily()}>
+            {(day) => (
+              <div
+                title={`${day.day}: ${money(day.usd)}`}
+                style={{
+                  width: "14px",
+                  height: `${Math.max(2, (day.usd / peak()) * 34)}px`,
+                  background: "currentColor",
+                  opacity: day.usd > 0 ? 0.8 : 0.15,
+                  "border-radius": "2px",
+                }}
+              />
+            )}
+          </For>
+        </div>
       </props.ui.SettingsRow>
       <props.ui.SettingsRow id="state-decisions" title={props.t("state.decisions")}>
         <div style={{ display: "flex", "flex-direction": "column", gap: "2px", "max-height": "180px", overflow: "auto" }}>

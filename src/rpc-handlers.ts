@@ -70,6 +70,13 @@ export function createHandlers(deps: HandlerDeps) {
 
     async resetConfig(_input: Record<string, never>) {
       const document = defaultsJson();
+      const defaults = parseConfigObject(document);
+      if (JSON.stringify(defaults.providers) !== JSON.stringify(deps.store.current().providers)) {
+        return {
+          ok: false,
+          errors: ["restart required: providers changed; edit the file and restart OpenCode"],
+        };
+      }
       const written = await writeConfigFile(deps.path, document);
       if (!written.ok) return written;
       deps.store.replace(parseConfigObject(document));
@@ -85,7 +92,10 @@ export function createHandlers(deps: HandlerDeps) {
         mode: config.mode,
         routingActive: tierErrors.length === 0 && config.tiers.length >= 2,
         lastDecision: decisions[0] ?? null,
-        spend: deps.ledger.snapshot(now()) as unknown as Record<string, unknown>,
+        spend: {
+          ...(deps.ledger.snapshot(now()) as unknown as Record<string, unknown>),
+          daily: deps.ledger.daily(7, now()),
+        },
         lastDecisions: decisions,
         fileErrors: [...deps.store.errors, ...tierErrors],
         optionsIgnored: deps.store.optionsIgnored,

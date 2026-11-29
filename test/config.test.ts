@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { parseConfig, validateTiers } from "../src/config";
+import { parseConfig, parseConfigObject, validateTiers } from "../src/config";
 
 test("applique la table par défaut à 6 paliers", () => {
   const { config } = parseConfig({});
@@ -60,4 +60,17 @@ test("accepte une surcharge usd par palier", () => {
   });
   expect(config.tiers[0].usd).toEqual({ input: 1, output: 2, cacheRead: 0.1, cacheWrite: 0 });
   expect(config.tiers[1].usd).toEqual({ input: 3, output: 4, cacheRead: 0, cacheWrite: 0 });
+});
+
+test("les constantes ne viennent jamais du fichier", () => {
+  const config = parseConfigObject({
+    aliasID: "proxy",
+    sourceModelID: "kimi-k3.1-pro",
+    decisionsLogPath: "/tmp/elsewhere.jsonl",
+    ledgerPath: "/tmp/ledger.jsonl",
+  });
+  expect(config.aliasID).toBe("auto");
+  expect(config.sourceModelID).toBe("glm-5.3-flash");
+  expect(config.decisionsLogPath).toContain("tier-router/decisions.jsonl");
+  expect(config.ledgerPath).toContain("tier-router/spend.jsonl");
 });

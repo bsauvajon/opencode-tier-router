@@ -8,9 +8,16 @@ export interface SpendEntry {
   costUsd: number;
 }
 
+export interface DailySpend {
+  day: string;
+  usd: number;
+}
+
 export interface SpendLedger {
   record(entry: SpendEntry): void;
   snapshot(now?: number): Spend;
+  /** Totals for the last `days` local days, oldest first. */
+  daily(days: number, now?: number): DailySpend[];
 }
 
 const pad = (value: number) => String(value).padStart(2, "0");
@@ -86,6 +93,18 @@ export async function openLedger(path: string): Promise<SpendLedger> {
       } catch {
         /* an unwritable ledger must never break a request */
       }
+    },
+    daily(days, now = Date.now()) {
+      refresh();
+      const buckets = new Map<string, number>();
+      for (let offset = days - 1; offset >= 0; offset -= 1) {
+        buckets.set(dayKey(now - offset * 86_400_000), 0);
+      }
+      for (const entry of entries) {
+        const key = dayKey(entry.at);
+        if (buckets.has(key)) buckets.set(key, (buckets.get(key) ?? 0) + entry.costUsd);
+      }
+      return [...buckets.entries()].map(([day, usd]) => ({ day, usd }));
     },
     snapshot(now = Date.now()) {
       refresh();

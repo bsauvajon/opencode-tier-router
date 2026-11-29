@@ -1,6 +1,6 @@
 import { Plugin } from "@opencode/plugin";
 import { ALIAS_ID, registerAlias } from "./src/alias";
-import { parseConfigObject } from "./src/config";
+import { checkTiers } from "./src/catalog";
 import { CONFIG_PATH, openConfigStore } from "./src/configstore";
 import { createControl } from "./src/control";
 import { askJev, parseModel } from "./src/jev";
@@ -10,7 +10,7 @@ import { createRouter } from "./src/router";
 import { TierRouterRpc } from "./src/rpc";
 import { createHandlers, type ModelOption } from "./src/rpc-handlers";
 import { openLedger } from "./src/spend";
-import type { RouterConfig, TierInfo } from "./src/types";
+import type { TierInfo } from "./src/types";
 
 const MAX_TURN_CHARS = 2_000;
 
@@ -68,24 +68,8 @@ export default Plugin.define({
       });
     }
 
-    const checkTiers = (config: RouterConfig): string[] => {
-      const errors: string[] = [];
-      for (const tier of config.tiers) {
-        const entry = catalog.get(tier.model);
-        if (!entry) {
-          errors.push(`tier ${tier.name}: model ${tier.model} not in the provider catalog`);
-          continue;
-        }
-        if (tier.variant !== null && !entry.variants.includes(tier.variant)) {
-          errors.push(`tier ${tier.name}: model ${tier.model} has no variant ${tier.variant}`);
-        }
-        if (!prices.has(tier.model) && !tier.usd) {
-          errors.push(`tier ${tier.name}: model ${tier.model} has no price and no usd override`);
-        }
-      }
-      if (config.tiers.length < 2) errors.push("at least 2 tiers are required");
-      return errors;
-    };
+    const priced = new Set(prices.keys());
+    const tiersCheck = (config: Parameters<typeof checkTiers>[0]) => checkTiers(config, catalog, priced);
 
     let currentTiers: TierInfo[] = [];
     const refreshTiers = (): void => {
@@ -160,7 +144,7 @@ export default Plugin.define({
       router,
       ledger,
       models: modelOptions,
-      checkTiers,
+      checkTiers: tiersCheck,
       decisions: () =>
         readDecisions(store.current().decisionsLogPath, 60).filter((entry) => typeof entry.tier === "string").slice(0, 30),
       probe: async () => {

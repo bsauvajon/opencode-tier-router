@@ -76,7 +76,7 @@ const hasConfigKeys = (options: unknown): boolean => {
 
 const writeAtomic = (path: string, document: unknown): void => {
   mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.tmp`;
+  const tmp = `${path}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
   writeFileSync(tmp, `${JSON.stringify(document, null, 2)}\n`, "utf8");
   renameSync(tmp, path);
 };

@@ -65,3 +65,14 @@ test("un chemin non inscriptible renvoie une erreur, ne lève pas", async () => 
   const result = await writeConfigFile("/proc/nope/config.json", {});
   expect(result.ok).toBe(false);
 });
+
+test("des écritures concurrentes réussissent toutes et le fichier reste valide", async () => {
+  const path = join(dir(), "config.json");
+  await loadConfigFile(path, {});
+  const doc = JSON.parse(readFileSync(path, "utf8"));
+  const results = await Promise.all(
+    Array.from({ length: 40 }, (_, i) => writeConfigFile(path, { ...doc, fallbackTier: "quick", downgradeDelta: i % 3 })),
+  );
+  expect(results.every((result) => result.ok)).toBe(true);
+  expect(() => JSON.parse(readFileSync(path, "utf8"))).not.toThrow();
+});

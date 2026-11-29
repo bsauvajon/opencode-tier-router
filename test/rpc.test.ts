@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfigFile, openConfigStore } from "../src/configstore";
+import { loadConfigFile, openConfigStore, writeConfigFile } from "../src/configstore";
 import { createHandlers, type HandlerDeps } from "../src/rpc-handlers";
 import { createRouter } from "../src/router";
 import { fakeDeps } from "./helpers";
@@ -114,4 +114,14 @@ test("resetConfig réécrit les défauts et applique", async () => {
   expect(out.ok).toBe(true);
   expect(store.current().mode).toBe("auto");
   expect(JSON.parse(readFileSync(path, "utf8")).version).toBe(1);
+});
+
+test("resetConfig refuse quand providers diffère du runtime", async () => {
+  const { handlers, path } = await setup();
+  const doc = JSON.parse(readFileSync(path, "utf8"));
+  await writeConfigFile(path, { ...doc, providers: ["opencode"] });
+  const out = await handlers.resetConfig({});
+  expect(out.ok).toBe(false);
+  expect(out.errors[0]).toMatch(/restart/i);
+  expect(JSON.parse(readFileSync(path, "utf8")).providers).toEqual(["opencode"]);
 });
