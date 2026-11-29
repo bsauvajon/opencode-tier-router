@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { DEFAULT_TIERS, parseConfigObject } from "./config";
@@ -166,5 +166,71 @@ export async function writeConfigFile(
     return { ok: true };
   } catch (error) {
     return { ok: false, errors: [`config file not written: ${String((error as Error)?.message ?? error)}`] };
+  }
+}
+
+export interface ConfigStore {
+  current(): RouterConfig;
+  errors: string[];
+  optionsIgnored: boolean;
+  replace(config: RouterConfig): void;
+  refresh(force?: boolean): void;
+}
+
+const RECHECK_MS = 1_000;
+
+/**
+ * Keeps the active config in memory and re-reads the shared file when its mtime
+ * changes, so a save made by any instance reaches every running server. A file
+ * that disappears or stops parsing leaves the last valid config in place.
+ */
+export async function openConfigStore(deps: { path: string; options: unknown }): Promise<ConfigStore> {
+  const stored = await loadConfigFile(deps.path, deps.options);
+  let config = stored.config;
+  let errors = [...stored.errors];
+  let lastCheck = 0;
+  let lastMtime = mtimeOf(deps.path);
+
+  const refresh = (force = false): void => {
+    const now = Date.now();
+    if (!force && now - lastCheck < RECHECK_MS) return;
+    lastCheck = now;
+    const mtime = mtimeOf(deps.path);
+    if (mtime === undefined || mtime === lastMtime) return;
+    lastMtime = mtime;
+    try {
+      const document = JSON.parse(readFileSync(deps.path, "utf8")) as unknown;
+      config = parseConfigObject(document);
+      errors = [];
+    } catch (error) {
+      errors = [String((error as Error)?.message ?? error)];
+    }
+  };
+
+  return {
+    current() {
+      refresh();
+      return config;
+    },
+    get errors() {
+      return errors;
+    },
+    get optionsIgnored() {
+      return stored.optionsIgnored;
+    },
+    replace(next) {
+      config = next;
+      errors = [];
+      lastMtime = mtimeOf(deps.path);
+    },
+    refresh,
+  };
+}
+
+function mtimeOf(path: string): number | undefined {
+  try {
+    return statSync(path).mtimeMs;
+  } catch {
+    return undefined;
   }
 }

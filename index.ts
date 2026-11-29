@@ -84,7 +84,7 @@ export default Plugin.define({
     const stepModels = new Map<string, string>();
 
     const router = createRouter({
-      config,
+      config: () => config,
       tiers,
       ledger,
       log,

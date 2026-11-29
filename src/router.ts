@@ -10,7 +10,7 @@ export interface Turn {
 }
 
 export interface RouterDeps {
-  config: RouterConfig;
+  config: () => RouterConfig;
   tiers: TierInfo[];
   ledger: SpendLedger;
   askJev: (input: JevInput) => Promise<JevDecision | null>;
@@ -58,11 +58,11 @@ export function createRouter(deps: RouterDeps): Router {
   const stateFor = (sessionID: string): SessionState => {
     let state = states.get(sessionID);
     if (!state) {
-      const start = tierIndex(deps.config.fallbackTier);
+      const start = tierIndex(deps.config().fallbackTier);
       const tier = deps.tiers[clamp(start)]?.tier;
       state = {
         index: start,
-        model: tier?.model ?? deps.config.sourceModelID,
+        model: tier?.model ?? deps.config().sourceModelID,
         variant: tier?.variant ?? null,
         turn: 0,
       };
@@ -109,8 +109,9 @@ export function createRouter(deps: RouterDeps): Router {
     tiers: () => deps.tiers,
 
     async onModelResolve(event) {
-      if (event.model.id !== deps.config.aliasID) return;
-      const mode = deps.config.mode;
+      const config = deps.config();
+      if (event.model.id !== config.aliasID) return;
+      const mode = config.mode;
       if (mode === "off") return;
       const sessionID = event.sessionID;
       const state = stateFor(sessionID);
@@ -146,7 +147,7 @@ export function createRouter(deps: RouterDeps): Router {
           return;
         }
         if (
-          promptText.length < deps.config.classifier.minPromptChars ||
+          promptText.length < config.classifier.minPromptChars ||
           promptText.startsWith("/") ||
           ACK.test(promptText)
         ) {
@@ -174,7 +175,7 @@ export function createRouter(deps: RouterDeps): Router {
         const outputTokens = Math.max(4_000, usage.outputTokens);
         const isNewTurn = state.turn > (state.lastRoutedTurn ?? -1);
         const result = decide({
-          config: deps.config,
+          config,
           tiers: deps.tiers,
           decision,
           state,
@@ -243,7 +244,7 @@ export function createRouter(deps: RouterDeps): Router {
         tier: info.tier,
         ...(would ? { wouldTier: would } : {}),
         spend: deps.ledger.snapshot(now()),
-        mode: deps.config.mode,
+        mode: deps.config().mode,
       };
     },
   };

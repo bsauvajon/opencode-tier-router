@@ -50,7 +50,7 @@ export function fakeDeps(options: FakeDepsOptions): RouterDeps & { calls: number
   };
   const deps = {
     calls: 0,
-    config: parsed,
+    config: () => parsed,
     tiers: toTierInfos(parsed.tiers, models),
     ledger,
     askJev: async () => {
