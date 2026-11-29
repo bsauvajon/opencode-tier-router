@@ -137,6 +137,31 @@ test("un kindMinimumTier inconnu de la table est ignoré", () => {
   expect(d.index).toBe(1);
 });
 
+test("une montée due au plancher de kind n'est pas étiquetée budget", () => {
+  const cfg = { ...parseConfig({}).config, budget: { dailyUsd: 5, softRatio: 0.7, hardRatio: 0.9 } };
+  const d = decide({
+    ...base(),
+    config: cfg,
+    spend: { todayUsd: 1.02, monthUsd: 1.02 },
+    decision: { index: 0, kind: "plan", confidence: 0.9 },
+  });
+  expect(d.index).toBe(1);
+  expect(d.source).toBe("jev");
+});
+
+test("le budget reste étiqueté budget quand il abaisse un palier monté par le plancher de kind", () => {
+  const cfg = { ...parseConfig({}).config, budget: { dailyUsd: 1, softRatio: 0.7, hardRatio: 0.9 } };
+  const d = decide({
+    ...base(),
+    config: cfg,
+    spend: { todayUsd: 0.69, monthUsd: 0 },
+    decision: { index: 0, kind: "plan", confidence: 0.9 },
+    signals: { ...base().signals, contextTokens: 200_000 },
+  });
+  expect(d.index).toBe(0);
+  expect(d.source).toBe("budget");
+});
+
 test("estime le coût d'un pas depuis les tokens et le prix du modèle", async () => {
   const { estimateStepCost } = await import("../src/policy");
   const price = { input: 1.5, output: 4.5, cacheRead: 0.075, cacheWrite: 1.875 };
