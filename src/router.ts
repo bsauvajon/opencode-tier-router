@@ -201,11 +201,11 @@ export function createRouter(deps: RouterDeps): Router {
             ? jev
               ? "jev"
               : "heuristic"
-            : "heuristic" === "sticky"
+            : result.source === "sticky"
               ? jev
                 ? "jev-held"
                 : "sticky"
-              : "heuristic";
+              : result.source;
         serve(event, state.index, sessionID, event.kind, source, {
           confidence: decision.confidence,
           classifier: jev ? "jev" : "heuristic",
