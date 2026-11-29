@@ -99,3 +99,18 @@ test("la continuation lit le dernier message utilisateur, pas la réponse de l'a
   await r.onModelResolve(resolve("ses_9", "primary") as any);
   expect(deps.calls).toBe(1);
 });
+
+test("contexte illisible : garde le palier courant sans appeler Jev", async () => {
+  const lines: string[] = [];
+  const deps = fakeDeps({
+    jev: { index: 5, kind: "plan", confidence: 0.9, costUsd: 0 },
+    log: (e) => lines.push(JSON.stringify(e)),
+  });
+  deps.readTurns = async () => [];
+  const r = createRouter(deps);
+  const event = resolve("ses_10", "primary");
+  await r.onModelResolve(event as any);
+  expect(deps.calls).toBe(0);
+  expect(event.model.id).toBe("glm-5.3-flash");
+  expect(JSON.parse(lines.at(-1)!).source).toBe("sticky");
+});

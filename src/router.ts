@@ -138,11 +138,14 @@ export function createRouter(deps: RouterDeps): Router {
           recentErrors: /error|erreur|failed|échoue|exception/i.test(promptText) ? 1 : 0,
         };
 
+        if (promptText.length === 0) {
+          serve(event, state.index, sessionID, event.kind, "sticky");
+          return;
+        }
         if (
-          mode === "auto" &&
-          (promptText.length < deps.config.classifier.minPromptChars ||
-            promptText.startsWith("/") ||
-            ACK.test(promptText))
+          promptText.length < deps.config.classifier.minPromptChars ||
+          promptText.startsWith("/") ||
+          ACK.test(promptText)
         ) {
           serve(event, state.index, sessionID, event.kind, "tiny");
           return;

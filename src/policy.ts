@@ -37,6 +37,23 @@ export interface Decision {
   source: DecisionSource;
 }
 
+export interface StepTokens {
+  input?: number;
+  output?: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+}
+
+/** Estimated cost of one step, for accounts where OpenCode reports cost 0 (subscription plans). */
+export function estimateStepCost(tokens: StepTokens, price: Price): number {
+  return (
+    (tokens.input ?? 0) * price.input +
+    (tokens.output ?? 0) * price.output +
+    (tokens.cacheRead ?? 0) * price.cacheRead +
+    (tokens.cacheWrite ?? 0) * price.cacheWrite
+  ) / 1_000_000;
+}
+
 export function estimateCallUsd(price: Price, inputTokens: number, outputTokens: number): number {
   return (inputTokens * price.input + outputTokens * price.output) / 1_000_000;
 }

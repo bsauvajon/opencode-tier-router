@@ -136,3 +136,10 @@ test("un kindMinimumTier inconnu de la table est ignoré", () => {
   const d = decide({ ...base(), decision: { index: 1, kind: "plan", confidence: 0.9 } });
   expect(d.index).toBe(1);
 });
+
+test("estime le coût d'un pas depuis les tokens et le prix du modèle", async () => {
+  const { estimateStepCost } = await import("../src/policy");
+  const price = { input: 1.5, output: 4.5, cacheRead: 0.075, cacheWrite: 1.875 };
+  const cost = estimateStepCost({ input: 1_000, output: 2_000, cacheRead: 10_000, cacheWrite: 4_000 }, price);
+  expect(cost).toBeCloseTo((1_000 * 1.5 + 2_000 * 4.5 + 10_000 * 0.075 + 4_000 * 1.875) / 1_000_000);
+});

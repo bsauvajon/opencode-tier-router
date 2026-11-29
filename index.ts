@@ -4,7 +4,7 @@ import { parseConfig, validateTiers } from "./src/config";
 import { askJev } from "./src/jev";
 import { createControl } from "./src/control";
 import { createJsonlLogger } from "./src/log";
-import { toTierInfos } from "./src/policy";
+import { estimateStepCost, toTierInfos } from "./src/policy";
 import { createRouter } from "./src/router";
 import { openLedger } from "./src/spend";
 
@@ -87,15 +87,17 @@ export default Plugin.define({
         ),
       readTurns: async (sessionID) => {
         const messages = await ctx.session.context({ sessionID } as never);
-        return (messages as any[])
+        const turns = (messages as any[])
           .filter((message) => message?.type === "user" || message?.type === "assistant")
-          .slice(-6)
           .map((message) => ({
             role: message.type === "user" ? ("user" as const) : ("assistant" as const),
             text: textOf(message),
           }))
-          .filter((turn) => turn.text.length > 0)
-          .slice(-4);
+          .filter((turn) => turn.text.length > 0);
+        let lastUser = turns.length - 1;
+        while (lastUser >= 0 && turns[lastUser].role !== "user") lastUser -= 1;
+        if (lastUser < 0) return turns.slice(-4);
+        return turns.slice(Math.max(0, lastUser - 2));
       },
       cachedTokens: (sessionID) => cached.get(sessionID) ?? 0,
     });
@@ -140,8 +142,23 @@ export default Plugin.define({
           signal: controller.signal,
         })) {
           const data = (event as any).data ?? {};
-          if (typeof data.assistantMessageID === "string" && typeof data.cost === "number" && data.cost > 0) {
-            ledger.record({ id: data.assistantMessageID, at: Date.now(), costUsd: data.cost });
+          if (typeof data.assistantMessageID === "string") {
+            const reported = typeof data.cost === "number" ? data.cost : 0;
+            const served = router.status(data.sessionID)?.tier.model;
+            const price = served ? models.get(served)?.price : undefined;
+            const estimate = price
+              ? estimateStepCost(
+                  {
+                    input: data.tokens?.input,
+                    output: data.tokens?.output,
+                    cacheRead: data.tokens?.cache?.read ?? data.tokens?.cacheRead,
+                    cacheWrite: data.tokens?.cache?.write ?? data.tokens?.cacheWrite,
+                  },
+                  price,
+                )
+              : 0;
+            const costUsd = reported > 0 ? reported : estimate;
+            if (costUsd > 0) ledger.record({ id: data.assistantMessageID, at: Date.now(), costUsd });
           }
           const read = data.tokens?.cache?.read ?? data.tokens?.cacheRead;
           if (typeof data.sessionID === "string" && typeof read === "number") {
