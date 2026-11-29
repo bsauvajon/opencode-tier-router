@@ -53,10 +53,16 @@ Elle est créée aux défauts au premier démarrage. Rien n'est lu depuis
 elles sont copiées une fois dans le fichier et un bandeau dans l'écran demande de
 les retirer.
 
-Tout se règle depuis **Réglages → Tier Router** dans OpenCode Desktop ou l'app
-web : mode de routage, budget, table des paliers complète (modèle, variant,
-surcharge `usd` optionnelle), classifieur, réglages de cache/descente et planchers
-par nature de tâche. Les enregistrements sont validés contre le catalogue réel,
+Tout se règle depuis **Réglages → Tier Router** dans OpenCode Desktop. La page
+n'existe pas dans l'app web autonome (`opencode serve` dans un navigateur) : le
+client web ne récupère jamais les bundles GUI des plugins, donc aucune page de
+réglages de plugin ne peut y apparaître (demande amont :
+anomalyco/opencode#60976). Le RPC, lui, fonctionne dans le navigateur : depuis le
+web, configure par le fichier ou demande-le à l'agent via l'outil `tier_router`.
+
+Dans Desktop, l'écran couvre le mode de routage, le budget, la table des paliers
+complète (modèle, variant, surcharge `usd` optionnelle), le classifieur, les
+réglages de cache/descente et les planchers par nature de tâche. Les enregistrements sont validés contre le catalogue réel,
 écrits atomiquement, et appliqués à toutes les instances en cours sans
 redémarrage.
 

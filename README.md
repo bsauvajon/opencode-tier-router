@@ -52,7 +52,14 @@ defaults on first start. Nothing is read from `opencode.json`; if options were
 present on that first start, they are copied once into the file and a banner in
 the screen then asks you to remove them.
 
-Edit it from **Settings → Tier Router** in OpenCode Desktop or the web app: the
+Edit it from **Settings → Tier Router** in OpenCode Desktop. The page is not
+available in the standalone web app (`opencode serve` in a browser): the web
+client never fetches plugin GUI bundles today, so no plugin settings page can
+appear there (upstream request: anomalyco/opencode#60976). The RPC itself works
+in the browser, so from the web app use the config file or ask the agent through
+the `tier_router` tool.
+
+In Desktop, the
 screen covers the routing mode, the budget, the whole tier table (model, variant,
 optional `usd` override), the classifier, the cache/downgrade knobs and the
 per-task-kind floors. Saves are validated against the live catalogue, written
