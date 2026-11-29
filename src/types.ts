@@ -1,0 +1,78 @@
+export type TaskKind =
+  | "plan"
+  | "implement"
+  | "debug"
+  | "refactor"
+  | "review"
+  | "explain"
+  | "chat";
+
+export interface Tier {
+  name: string;
+  model: string;
+  variant: string | null;
+}
+
+export type Mode = "auto" | "shadow" | "off";
+
+export interface RouterConfig {
+  providers: string[];
+  aliasID: string;
+  sourceModelID: string;
+  mode: Mode;
+  tiers: Tier[];
+  classifier: {
+    model: string;
+    timeoutMs: number;
+    minPromptChars: number;
+    confidenceThreshold: number;
+  };
+  kindMinimumTier: Partial<Record<TaskKind, string>>;
+  budget: {
+    dailyUsd?: number;
+    monthlyUsd?: number;
+    softRatio: number;
+    hardRatio: number;
+  };
+  cache: { minTokens: number; minTierDelta: number; maxPenaltyUsd: number };
+  downgradeDelta: number;
+  fallbackTier: string;
+  decisionsLogPath: string;
+  ledgerPath: string;
+}
+
+export interface Signals {
+  promptText: string | null;
+  contextTokens: number;
+  lastCachedTokens: number;
+  recentErrors: number;
+}
+
+export interface Spend {
+  todayUsd: number;
+  monthUsd: number;
+}
+
+export interface Price {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+}
+
+export interface TierInfo {
+  index: number;
+  tier: Tier;
+  price: Price;
+  context: number;
+  output: number;
+}
+
+export interface SessionState {
+  index: number;
+  model: string;
+  variant: string | null;
+  turn: number;
+  forcedTier?: string;
+  wouldIndex?: number;
+}

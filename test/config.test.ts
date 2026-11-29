@@ -1,0 +1,52 @@
+import { expect, test } from "bun:test";
+import { parseConfig, validateTiers } from "../src/config";
+
+test("applique la table par défaut à 6 paliers", () => {
+  const { config } = parseConfig({});
+  expect(config.tiers.map((t) => t.name)).toEqual([
+    "quick",
+    "light",
+    "standard",
+    "pro",
+    "strong",
+    "max",
+  ]);
+  expect(config.tiers[2]).toEqual({ name: "standard", model: "mimo-v2.6-pro", variant: null });
+});
+
+test("écarte un palier dont le modèle ou le variant est inconnu (défaut)", () => {
+  const catalog = new Map([
+    ["glm-5.3-flash", { variants: ["low", "high", "max"] }],
+    ["deepseek-v4.1-flash", { variants: ["low", "high", "max"] }],
+  ]);
+  const { tiers, warnings } = validateTiers(parseConfig({}).config.tiers, catalog, false);
+  expect(tiers.map((t) => t.name)).toEqual(["quick", "light"]);
+  expect(warnings.some((w) => w.includes("standard"))).toBe(true);
+});
+
+test("refuse une table explicite invalide", () => {
+  expect(() =>
+    validateTiers([{ name: "x", model: "nope", variant: null }], new Map(), true),
+  ).toThrow(/nope/);
+});
+
+test("refuse variant null si le modèle expose des efforts", () => {
+  const catalog = new Map([["qwen4-max", { variants: ["low", "high", "xhigh"] }]]);
+  expect(() =>
+    validateTiers([{ name: "x", model: "qwen4-max", variant: null }], catalog, true),
+  ).toThrow(/variant/);
+});
+
+test("refuse moins de 2 paliers valides", () => {
+  expect(() =>
+    validateTiers(
+      [{ name: "x", model: "glm-5.3-flash", variant: "low" }],
+      new Map([["glm-5.3-flash", { variants: ["low"] }]]),
+      false,
+    ),
+  ).toThrow(/2 paliers/);
+});
+
+test("rejette un mode inconnu", () => {
+  expect(() => parseConfig({ mode: "sometimes" })).toThrow(/mode/);
+});

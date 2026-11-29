@@ -1,0 +1,147 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
+import type { Mode, RouterConfig, TaskKind, Tier } from "./types";
+
+export const DEFAULT_TIERS: Tier[] = [
+  { name: "quick", model: "glm-5.3-flash", variant: "low" },
+  { name: "light", model: "deepseek-v4.1-flash", variant: "low" },
+  { name: "standard", model: "mimo-v2.6-pro", variant: null },
+  { name: "pro", model: "qwen4-max", variant: "high" },
+  { name: "strong", model: "kimi-k3.1-pro", variant: "high" },
+  { name: "max", model: "gemini-4-argon", variant: "high" },
+];
+
+const DEFAULT_DIR = join(homedir(), ".local", "share", "opencode", "tier-router");
+
+const DEFAULT_KIND_MINIMUM: Partial<Record<TaskKind, string>> = {
+  plan: "pro",
+  review: "pro",
+  debug: "standard",
+  implement: "standard",
+};
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const fail = (key: string, expected: string): never => {
+  throw new TypeError(`tier-router: ${key} must be ${expected}`);
+};
+
+const optionalNumber = (value: unknown, key: string): number | undefined => {
+  if (value === undefined) return undefined;
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) fail(key, "a non-negative number");
+  return value as number;
+};
+
+const numberOr = (value: unknown, key: string, fallback: number): number =>
+  optionalNumber(value, key) ?? fallback;
+
+const parseTiers = (value: unknown): Tier[] | undefined => {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length === 0) fail("tiers", "a non-empty array");
+  return (value as unknown[]).map((raw, index) => {
+    if (!isObject(raw)) fail(`tiers[${index}]`, "an object");
+    const entry = raw as Record<string, unknown>;
+    if (typeof entry.name !== "string" || entry.name.length === 0) fail(`tiers[${index}].name`, "a string");
+    if (typeof entry.model !== "string" || entry.model.length === 0) fail(`tiers[${index}].model`, "a string");
+    const variant = entry.variant;
+    if (variant !== null && typeof variant !== "string") fail(`tiers[${index}].variant`, "a string or null");
+    return { name: entry.name as string, model: entry.model as string, variant: variant as string | null };
+  });
+};
+
+/** Parses plugin options into a complete configuration. Never touches the network. */
+export function parseConfig(options: unknown): { config: RouterConfig; warnings: string[] } {
+  const raw = isObject(options) ? options : {};
+  const classifier = isObject(raw.classifier) ? raw.classifier : {};
+  const budget = isObject(raw.budget) ? raw.budget : {};
+  const cache = isObject(raw.cache) ? raw.cache : {};
+  const providers = Array.isArray(raw.providers)
+    ? raw.providers.filter((p): p is string => typeof p === "string")
+    : ["opencode-go"];
+  const mode = raw.mode ?? "auto";
+  if (mode !== "auto" && mode !== "shadow" && mode !== "off") fail("mode", '"auto", "shadow" or "off"');
+  const kindMinimumTier = isObject(raw.kindMinimumTier)
+    ? (raw.kindMinimumTier as Partial<Record<TaskKind, string>>)
+    : DEFAULT_KIND_MINIMUM;
+
+  return {
+    warnings: [],
+    config: {
+      providers,
+      aliasID: typeof raw.aliasID === "string" ? raw.aliasID : "auto",
+      sourceModelID: typeof raw.sourceModelID === "string" ? raw.sourceModelID : "glm-5.3-flash",
+      mode: mode as Mode,
+      tiers: parseTiers(raw.tiers) ?? DEFAULT_TIERS.map((tier) => ({ ...tier })),
+      classifier: {
+        model: typeof classifier.model === "string" ? classifier.model : "opencode/jev-1.14",
+        timeoutMs: numberOr(classifier.timeoutMs, "classifier.timeoutMs", 900),
+        minPromptChars: numberOr(classifier.minPromptChars, "classifier.minPromptChars", 12),
+        confidenceThreshold: numberOr(
+          classifier.confidenceThreshold,
+          "classifier.confidenceThreshold",
+          0.34,
+        ),
+      },
+      kindMinimumTier,
+      budget: {
+        dailyUsd: optionalNumber(budget.dailyUsd, "budget.dailyUsd"),
+        monthlyUsd: optionalNumber(budget.monthlyUsd, "budget.monthlyUsd"),
+        softRatio: numberOr(budget.softRatio, "budget.softRatio", 0.7),
+        hardRatio: numberOr(budget.hardRatio, "budget.hardRatio", 0.9),
+      },
+      cache: {
+        minTokens: numberOr(cache.minTokens, "cache.minTokens", 20_000),
+        minTierDelta: numberOr(cache.minTierDelta, "cache.minTierDelta", 1),
+        maxPenaltyUsd: numberOr(cache.maxPenaltyUsd, "cache.maxPenaltyUsd", 0.05),
+      },
+      downgradeDelta: numberOr(raw.downgradeDelta, "downgradeDelta", 1),
+      fallbackTier: typeof raw.fallbackTier === "string" ? raw.fallbackTier : "quick",
+      decisionsLogPath:
+        typeof raw.decisionsLogPath === "string"
+          ? raw.decisionsLogPath
+          : join(DEFAULT_DIR, "decisions.jsonl"),
+      ledgerPath: typeof raw.ledgerPath === "string" ? raw.ledgerPath : join(DEFAULT_DIR, "spend.jsonl"),
+    },
+  };
+}
+
+export interface CatalogEntry {
+  variants: string[];
+}
+
+/**
+ * Keeps only tiers the provider can actually serve. An explicit table with an
+ * unusable entry is a configuration error; the shipped default drops unusable
+ * tiers with a warning instead of refusing to start.
+ */
+export function validateTiers(
+  tiers: Tier[],
+  catalog: Map<string, CatalogEntry>,
+  explicit: boolean,
+): { tiers: Tier[]; warnings: string[] } {
+  const kept: Tier[] = [];
+  const warnings: string[] = [];
+  for (const tier of tiers) {
+    const entry = catalog.get(tier.model);
+    let reason: string | undefined;
+    if (!entry) reason = `model ${tier.model} not in provider catalog`;
+    else if (tier.variant === null && entry.variants.length > 0)
+      reason = `model ${tier.model} exposes efforts (${entry.variants.join(", ")}) so variant cannot be null`;
+    else if (tier.variant !== null && !entry.variants.includes(tier.variant))
+      reason = `model ${tier.model} has no variant ${tier.variant}`;
+    if (reason) {
+      const message = `tier-router: tier ${tier.name} dropped: ${reason}`;
+      if (explicit) throw new Error(message);
+      warnings.push(message);
+      continue;
+    }
+    kept.push(tier);
+  }
+  if (kept.length < 2) {
+    throw new Error(
+      `tier-router: fewer than 2 paliers are usable (${kept.length}); configure at least 2 valid tiers`,
+    );
+  }
+  return { tiers: kept, warnings };
+}
