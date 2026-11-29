@@ -56,7 +56,7 @@ export interface JevInput {
 }
 
 const TASK_KINDS: TaskKind[] = ["plan", "implement", "debug", "refactor", "review", "explain", "chat"];
-const FALLBACK_MODEL = "opencode/jev-1.13";
+const FALLBACK_MODEL = "opencode-go/jev-1.13";
 const MAX_TURN_CHARS = 2_000;
 const MAX_COST_USD = 0.0005;
 

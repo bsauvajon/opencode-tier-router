@@ -3,15 +3,12 @@
 Plugin OpenCode V2 qui choisit, à chaque requête d'une session `auto`, le couple
 **modèle + variant** d'un palier de coût, sur avis de Jev.
 
-- Jev est fourni par le provider `opencode` (`opencode/jev-1.13-free`) : pas de clé
-  externe, pas de facturation.
-  Attention : le plan OpenCode Go ne couvre que les requêtes vers le provider
-  `opencode-go` (message serveur exact : « OpenCode Go covers only requests to the
-  OpenCode Go provider »). Les variantes payantes de Jev (`jev-1.13`, `jev-1.14`)
-  sont facturées aux crédits OpenCode Models et répondent `402 Insufficient
-  balance` sans crédit, même si la console les affiche comme activées — la console
-  montre la visibilité catalogue, pas la couverture du plan. `jev-1.13-free`
-  répond avec `billing_source: "free"` et un coût de 0.
+- Jev est fourni par le plan OpenCode Go : `opencode-go/jev-1.14`, réponse
+  `billing_source: "go-plus"`, coût 0. Pas de clé externe.
+  Les modèles de décision n'apparaissent ni dans `opencode models` ni dans le
+  sélecteur de chat (type `decision`), mais `https://opencode.ai/inference/go/v1/models`
+  les liste bien. Ne pas viser `opencode/jev-1.14` (provider Zen) : cette route est
+  facturée aux crédits OpenCode Models et répond `402` sans crédit.
 - Le routage reste **dans le même provider** (`opencode-go` par défaut), via le hook
   natif `experimental.model.resolve` : aucune réécriture HTTP, l'authentification
   et la connexion restent celles d'OpenCode.
@@ -80,7 +77,7 @@ utilisables = plugin inactif.
 | `providers` | `["opencode-go"]` | Providers où l'alias `auto` est ajouté et les hooks posés. |
 | `mode` | `"auto"` | `auto`, `shadow` (journalise sans appliquer), `off`. |
 | `tiers` | table ci-dessus | `[{ name, model, variant, usd? }]`, `variant: null` seulement si le modèle n'expose aucun effort ; `usd` (`input`, `output`, `cacheRead`, `cacheWrite`) remplace un prix absent du catalogue. |
-| `classifier.model` | `"opencode/jev-1.13-free"` | Modèle de décision. |
+| `classifier.model` | `"opencode-go/jev-1.14"` | Modèle de décision (repli `opencode-go/jev-1.13`). |
 | `classifier.timeoutMs` | `900` | Budget total du classifieur. |
 | `classifier.minPromptChars` | `12` | En dessous, aucun routage. |
 | `classifier.confidenceThreshold` | `0.34` | En dessous, le palier courant est conservé. |
