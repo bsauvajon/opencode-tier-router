@@ -46,7 +46,25 @@ const parseTiers = (value: unknown): Tier[] | undefined => {
     if (typeof entry.model !== "string" || entry.model.length === 0) fail(`tiers[${index}].model`, "a string");
     const variant = entry.variant;
     if (variant !== null && typeof variant !== "string") fail(`tiers[${index}].variant`, "a string or null");
-    return { name: entry.name as string, model: entry.model as string, variant: variant as string | null };
+    const usd = entry.usd;
+    if (usd !== undefined && (!isObject(usd) || typeof usd.input !== "number" || typeof usd.output !== "number")) {
+      fail(`tiers[${index}].usd`, "an object with numeric input and output");
+    }
+    return {
+      name: entry.name as string,
+      model: entry.model as string,
+      variant: variant as string | null,
+      ...(usd === undefined
+        ? {}
+        : {
+            usd: {
+              input: (usd as any).input as number,
+              output: (usd as any).output as number,
+              cacheRead: ((usd as any).cacheRead as number) ?? 0,
+              cacheWrite: ((usd as any).cacheWrite as number) ?? 0,
+            },
+          }),
+    };
   });
 };
 

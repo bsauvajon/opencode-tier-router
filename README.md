@@ -72,7 +72,7 @@ utilisables = plugin inactif.
 | --- | --- | --- |
 | `providers` | `["opencode-go"]` | Providers où l'alias `auto` est ajouté et les hooks posés. |
 | `mode` | `"auto"` | `auto`, `shadow` (journalise sans appliquer), `off`. |
-| `tiers` | table ci-dessus | `[{ name, model, variant }]`, `variant: null` seulement si le modèle n'expose aucun effort. |
+| `tiers` | table ci-dessus | `[{ name, model, variant, usd? }]`, `variant: null` seulement si le modèle n'expose aucun effort ; `usd` (`input`, `output`, `cacheRead`, `cacheWrite`) remplace un prix absent du catalogue. |
 | `classifier.model` | `"opencode/jev-1.13-free"` | Modèle de décision. |
 | `classifier.timeoutMs` | `900` | Budget total du classifieur. |
 | `classifier.minPromptChars` | `12` | En dessous, aucun routage. |
@@ -126,11 +126,20 @@ garde de cache s'applique donc à tout changement de palier, variant compris.
 ## Coût
 
 OpenCode Go rapporte `cost: 0` pour ses modèles (abonnement, pas de facturation à
-la requête). Le plugin estime donc le coût de chaque pas à partir des tokens
-rapportés (`input`, `output`, `cache.read`, `cache.write`) et du prix models.dev
-du modèle servi ; le coût rapporté par OpenCode n'est utilisé que s'il est non nul.
-Conséquence : le budget est une **estimation** pour les sessions routées, et il
-n'inclut pas les sessions qui n'utilisent pas `auto` sur un abonnement Go.
+la requête). Le plugin estime donc le coût de chaque pas :
+
+- modèle du pas lu sur `session.step.started`, donc **toutes** les sessions
+  comptent, y compris celles qui n'utilisent pas `auto` ;
+- tokens `input`, `output`, `reasoning`, `cache.read`, `cache.write` × prix
+  models.dev du modèle servi, le raisonnement étant facturé au prix de sortie ;
+- le coût rapporté par OpenCode n'est utilisé que s'il est non nul.
+
+Pour l'estimation du prochain appel (garde budgétaire), la part déjà en cache est
+facturée au prix `cacheRead`, pas au prix d'entrée : une session chaude de 660k
+tokens ne coûte pas 2,64 $ mais quelques centimes, et le routeur ne descend donc
+pas de palier sans raison.
+
+Conséquence : le budget reste une **estimation**, pas une facture.
 
 ## Limites connues
 

@@ -83,6 +83,7 @@ test("un forçage de palier est respecté puis libéré", async () => {
   await r.onModelResolve(forced as any);
   expect(forced.model.id).toBe("gemini-4-argon");
   r.setForced("ses_8", null);
+  r.onPrompt({ sessionID: "ses_8" });
   const released = resolve("ses_8", "primary");
   await r.onModelResolve(released as any);
   expect(released.model.id).toBe("glm-5.3-flash");
@@ -113,4 +114,44 @@ test("contexte illisible : garde le palier courant sans appeler Jev", async () =
   expect(deps.calls).toBe(0);
   expect(event.model.id).toBe("glm-5.3-flash");
   expect(JSON.parse(lines.at(-1)!).source).toBe("sticky");
+});
+
+test("une descente n'est autorisée qu'au tour utilisateur suivant", async () => {
+  const deps = fakeDeps({ jev: { index: 4, kind: "debug", confidence: 0.9, costUsd: 0 } });
+  const r = createRouter(deps);
+  await r.onModelResolve(resolve("ses_11", "primary") as any);
+  expect(r.status("ses_11")?.tier.name).toBe("strong");
+
+  deps.askJev = async () => ({ index: 0, kind: "chat", confidence: 0.9, costUsd: 0 });
+  const sameTurn = resolve("ses_11", "primary");
+  await r.onModelResolve(sameTurn as any);
+  expect(sameTurn.model.id).not.toBe("glm-5.3-flash");
+
+  r.onPrompt({ sessionID: "ses_11" });
+  const nextTurn = resolve("ses_11", "primary");
+  await r.onModelResolve(nextTurn as any);
+  expect(nextTurn.model.id).toBe("glm-5.3-flash");
+});
+
+test("la garde de capacité lit le contexte réel du dernier pas", async () => {
+  const deps = fakeDeps({ jev: { index: 5, kind: "implement", confidence: 0.9, costUsd: 0 } });
+  deps.usage = () => ({ contextTokens: 90_000, cachedTokens: 0, outputTokens: 200_000 });
+  const r = createRouter(deps);
+  const event = resolve("ses_12", "primary");
+  await r.onModelResolve(event as any);
+  expect(event.model.id).toBe("deepseek-v4.1-flash");
+});
+
+test("une décision heuristique est journalisée comme telle", async () => {
+  const lines: string[] = [];
+  const deps = fakeDeps({
+    jev: null,
+    log: (e) => lines.push(JSON.stringify(e)),
+    prompt: "conçois l'architecture du cache distribué et le plan de migration",
+  });
+  const r = createRouter(deps);
+  await r.onModelResolve(resolve("ses_13", "primary") as any);
+  const entry = JSON.parse(lines.at(-1)!);
+  expect(entry.classifier).toBe("heuristic");
+  expect(entry.source).toBe("heuristic");
 });

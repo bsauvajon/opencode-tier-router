@@ -40,6 +40,7 @@ export interface Decision {
 export interface StepTokens {
   input?: number;
   output?: number;
+  reasoning?: number;
   cacheRead?: number;
   cacheWrite?: number;
 }
@@ -48,10 +49,22 @@ export interface StepTokens {
 export function estimateStepCost(tokens: StepTokens, price: Price): number {
   return (
     (tokens.input ?? 0) * price.input +
-    (tokens.output ?? 0) * price.output +
+    ((tokens.output ?? 0) + (tokens.reasoning ?? 0)) * price.output +
     (tokens.cacheRead ?? 0) * price.cacheRead +
     (tokens.cacheWrite ?? 0) * price.cacheWrite
   ) / 1_000_000;
+}
+
+/** Marginal cost of the next call, pricing the already-cached share at the cache rate. */
+export function estimateNextCallUsd(
+  price: Price,
+  contextTokens: number,
+  cachedTokens: number,
+  outputTokens: number,
+): number {
+  const cached = Math.min(contextTokens, Math.max(0, cachedTokens));
+  const fresh = Math.max(0, contextTokens - cached);
+  return (cached * price.cacheRead + fresh * price.input + outputTokens * price.output) / 1_000_000;
 }
 
 export function estimateCallUsd(price: Price, inputTokens: number, outputTokens: number): number {
@@ -114,7 +127,8 @@ export function decide(input: DecisionInput): Decision {
     if (margin > 0) {
       while (
         target > 0 &&
-        estimateCallUsd(tiers[target].price, signals.contextTokens, outputTokens) > margin
+        estimateNextCallUsd(tiers[target].price, signals.contextTokens, signals.lastCachedTokens, outputTokens) >
+          margin
       ) {
         target -= 1;
       }
@@ -130,8 +144,8 @@ export function decide(input: DecisionInput): Decision {
   if (target !== current && signals.lastCachedTokens >= config.cache.minTokens) {
     const delta = Math.abs(target - current);
     const savings =
-      estimateCallUsd(tiers[current].price, signals.lastCachedTokens, outputTokens) -
-      estimateCallUsd(tiers[target].price, signals.lastCachedTokens, outputTokens);
+      estimateNextCallUsd(tiers[current].price, signals.contextTokens, signals.lastCachedTokens, outputTokens) -
+      estimateNextCallUsd(tiers[target].price, signals.contextTokens, 0, outputTokens);
     if (delta < config.cache.minTierDelta || savings <= config.cache.maxPenaltyUsd) {
       return at(current, "cache");
     }
@@ -152,10 +166,18 @@ export function toTierInfos(
   models: Map<string, { price: Price; context: number; output: number }>,
 ): TierInfo[] {
   const infos: TierInfo[] = [];
-  tiers.forEach((tier, index) => {
+  tiers.forEach((tier) => {
     const model = models.get(tier.model);
-    if (!model) return;
-    infos.push({ index: infos.length, tier, price: model.price, context: model.context, output: model.output });
+    if (!model && !tier.usd) return;
+    infos.push({
+      index: infos.length,
+      tier,
+      price: tier.usd
+        ? { input: tier.usd.input, output: tier.usd.output, cacheRead: tier.usd.cacheRead, cacheWrite: tier.usd.cacheWrite ?? 0 }
+        : model!.price,
+      context: model?.context ?? 0,
+      output: model?.output ?? Number.MAX_SAFE_INTEGER,
+    });
   });
   return infos;
 }

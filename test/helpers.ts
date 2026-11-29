@@ -59,7 +59,7 @@ export function fakeDeps(options: FakeDepsOptions): RouterDeps & { calls: number
       return options.jev;
     },
     readTurns: async () => [{ role: "user" as const, text: options.prompt ?? "implémente le endpoint" }],
-    cachedTokens: () => options.cached ?? 0,
+    usage: () => ({ contextTokens: 0, cachedTokens: options.cached ?? 0, outputTokens: 0 }),
     log: options.log ?? (() => {}),
   };
   return deps;

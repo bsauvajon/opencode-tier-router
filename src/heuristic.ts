@@ -39,5 +39,5 @@ export function classifyHeuristically(signals: Signals, tierCount: number): Heur
   const span = Math.max(1, tierCount - 1);
   const bucket = score <= 1 ? 0 : score <= 3 ? 1 : score <= 5 ? 2 : score <= 7 ? 3 : score <= 9 ? 4 : 5;
   const index = Math.min(tierCount - 1, Math.max(0, Math.round((bucket * span) / 5)));
-  return { index, kind, confidence: 0.3 };
+  return { index, kind, confidence: 0.5 };
 }

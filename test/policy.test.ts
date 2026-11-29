@@ -143,3 +143,40 @@ test("estime le coût d'un pas depuis les tokens et le prix du modèle", async (
   const cost = estimateStepCost({ input: 1_000, output: 2_000, cacheRead: 10_000, cacheWrite: 4_000 }, price);
   expect(cost).toBeCloseTo((1_000 * 1.5 + 2_000 * 4.5 + 10_000 * 0.075 + 4_000 * 1.875) / 1_000_000);
 });
+
+test("le coût d'un pas compte les tokens de raisonnement au prix de sortie", async () => {
+  const { estimateStepCost } = await import("../src/policy");
+  const price = { input: 1.5, output: 4.5, cacheRead: 0.075, cacheWrite: 1.875 };
+  const cost = estimateStepCost({ output: 1_000, reasoning: 2_000 }, price);
+  expect(cost).toBeCloseTo((3_000 * 4.5) / 1_000_000);
+});
+
+test("une surcharge usd par palier remplace le prix du catalogue absent", async () => {
+  const { toTierInfos } = await import("../src/policy");
+  const infos = toTierInfos(
+    [{ name: "a", model: "m", variant: null, usd: { input: 1, output: 2, cacheRead: 0.1 } }],
+    new Map(),
+  );
+  expect(infos).toHaveLength(1);
+  expect(infos[0].price.input).toBe(1);
+});
+
+test("l'estimation d'un appel facture la part en cache au prix cache read", async () => {
+  const { estimateNextCallUsd } = await import("../src/policy");
+  const price = { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 0 };
+  expect(estimateNextCallUsd(price, 660_000, 650_000, 1_000)).toBeCloseTo(
+    (650_000 * 0.2 + 10_000 * 4 + 1_000 * 20) / 1_000_000,
+  );
+});
+
+test("un gros contexte déjà en cache ne déclenche pas le budget", () => {
+  const cfg = { ...parseConfig({}).config, budget: { dailyUsd: 5, monthlyUsd: 100, softRatio: 0.7, hardRatio: 0.9 } };
+  const d = decide({
+    ...base(),
+    config: cfg,
+    spend: { todayUsd: 0.5, monthUsd: 0.5 },
+    decision: { index: 5, kind: "implement", confidence: 0.9 },
+    signals: { ...base().signals, contextTokens: 660_000, lastCachedTokens: 650_000 },
+  });
+  expect(d.source).not.toBe("budget");
+});

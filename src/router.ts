@@ -2,7 +2,7 @@ import { classifyHeuristically } from "./heuristic";
 import type { JevDecision, JevInput } from "./jev";
 import { decide } from "./policy";
 import type { SpendLedger } from "./spend";
-import type { Mode, RouterConfig, SessionState, Signals, Spend, TaskKind, Tier, TierInfo } from "./types";
+import type { Mode, RouterConfig, SessionState, Signals, Spend, TaskKind, Tier, TierInfo, Usage } from "./types";
 
 export interface Turn {
   role: "user" | "assistant";
@@ -15,7 +15,7 @@ export interface RouterDeps {
   ledger: SpendLedger;
   askJev: (input: JevInput) => Promise<JevDecision | null>;
   readTurns: (sessionID: string) => Promise<Turn[]>;
-  cachedTokens: (sessionID: string) => number;
+  usage: (sessionID: string) => Usage;
   log: (event: Record<string, unknown>) => void;
   now?: () => number;
 }
@@ -128,13 +128,16 @@ export function createRouter(deps: RouterDeps): Router {
       }
 
       try {
-        const cached = deps.cachedTokens(sessionID);
+        const usage = deps.usage(sessionID);
         const turns = await deps.readTurns(sessionID);
         const promptText = ([...turns].reverse().find((turn) => turn.role === "user")?.text ?? "").trim();
         const signals: Signals = {
           promptText,
-          contextTokens: turns.reduce((total, turn) => total + estimateTokens(turn.text), 0),
-          lastCachedTokens: cached,
+          contextTokens: Math.max(
+            usage.contextTokens,
+            turns.reduce((total, turn) => total + estimateTokens(turn.text), 0),
+          ),
+          lastCachedTokens: usage.cachedTokens,
           recentErrors: /error|erreur|failed|échoue|exception/i.test(promptText) ? 1 : 0,
         };
 
@@ -168,7 +171,8 @@ export function createRouter(deps: RouterDeps): Router {
           });
         }
 
-        const outputTokens = 4_000;
+        const outputTokens = Math.max(4_000, usage.outputTokens);
+        const isNewTurn = state.turn > (state.lastRoutedTurn ?? -1);
         const result = decide({
           config: deps.config,
           tiers: deps.tiers,
@@ -176,7 +180,7 @@ export function createRouter(deps: RouterDeps): Router {
           state,
           spend,
           signals,
-          isNewTurn: true,
+          isNewTurn,
           outputTokens,
         });
 
@@ -191,7 +195,18 @@ export function createRouter(deps: RouterDeps): Router {
         }
 
         state.index = clamp(result.index);
-        serve(event, state.index, sessionID, event.kind, result.source === "sticky" ? (jev ? "jev-held" : "sticky") : result.source, {
+        state.lastRoutedTurn = state.turn;
+        const source =
+          result.source === "jev"
+            ? jev
+              ? "jev"
+              : "heuristic"
+            : "heuristic" === "sticky"
+              ? jev
+                ? "jev-held"
+                : "sticky"
+              : "heuristic";
+        serve(event, state.index, sessionID, event.kind, source, {
           confidence: decision.confidence,
           classifier: jev ? "jev" : "heuristic",
         });

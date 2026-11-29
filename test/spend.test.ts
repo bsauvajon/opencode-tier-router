@@ -39,3 +39,11 @@ test("les clés de jour et de mois sont locales", () => {
   expect(dayKey(ts)).toBe("2026-01-05");
   expect(monthKey(ts)).toBe("2026-01");
 });
+
+test("reprend la dépense écrite par un autre processus", async () => {
+  const path = join(dir(), "spend.jsonl");
+  const writer = await openLedger(path);
+  const reader = await openLedger(path);
+  writer.record({ id: "other-process", at: Date.now(), costUsd: 0.3 });
+  expect(reader.snapshot().todayUsd).toBeCloseTo(0.3);
+});

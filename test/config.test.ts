@@ -50,3 +50,14 @@ test("refuse moins de 2 paliers valides", () => {
 test("rejette un mode inconnu", () => {
   expect(() => parseConfig({ mode: "sometimes" })).toThrow(/mode/);
 });
+
+test("accepte une surcharge usd par palier", () => {
+  const { config } = parseConfig({
+    tiers: [
+      { name: "a", model: "m", variant: null, usd: { input: 1, output: 2, cacheRead: 0.1 } },
+      { name: "b", model: "n", variant: null, usd: { input: 3, output: 4 } },
+    ],
+  });
+  expect(config.tiers[0].usd).toEqual({ input: 1, output: 2, cacheRead: 0.1, cacheWrite: 0 });
+  expect(config.tiers[1].usd).toEqual({ input: 3, output: 4, cacheRead: 0, cacheWrite: 0 });
+});

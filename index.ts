@@ -25,12 +25,6 @@ export default Plugin.define({
   async setup(ctx) {
     const { config } = parseConfig(ctx.options);
 
-    await registerAlias(ctx, {
-      providers: config.providers,
-      aliasID: ALIAS_ID,
-      sourceModelID: config.sourceModelID,
-    });
-
     const catalog = new Map<string, { variants: string[] }>();
     const models = new Map<
       string,
@@ -60,6 +54,7 @@ export default Plugin.define({
     const validated = validateTiers(config.tiers, catalog, explicit);
     config.tiers = validated.tiers;
     const log = createJsonlLogger(config.decisionsLogPath);
+    log({ at: new Date().toISOString(), source: "config", mode: config.mode, budget: config.budget, classifier: config.classifier.model, tiers: config.tiers.map((tier) => tier.name) });
     for (const warning of validated.warnings) log({ at: new Date().toISOString(), source: "config", warning });
 
     const tiers = toTierInfos(config.tiers, models);
@@ -68,8 +63,25 @@ export default Plugin.define({
       return;
     }
 
+    await registerAlias(ctx, {
+      providers: config.providers,
+      aliasID: ALIAS_ID,
+      sourceModelID: config.sourceModelID,
+    });
+
+    if (tiers.length !== config.tiers.length) {
+      const priced = new Set(tiers.map((info) => info.tier.name));
+      for (const tier of config.tiers) {
+        if (!priced.has(tier.name)) {
+          log({ at: new Date().toISOString(), source: "config", warning: `tier ${tier.name} dropped: model ${tier.model} has no catalogue price and no usd override` });
+        }
+      }
+      config.tiers = tiers.map((info) => info.tier);
+    }
+
     const ledger = await openLedger(config.ledgerPath);
-    const cached = new Map<string, number>();
+    const lastStep = new Map<string, { input: number; output: number; cacheRead: number; cacheWrite: number }>();
+    const stepModels = new Map<string, string>();
 
     const router = createRouter({
       config,
@@ -99,7 +111,14 @@ export default Plugin.define({
         if (lastUser < 0) return turns.slice(-4);
         return turns.slice(Math.max(0, lastUser - 2));
       },
-      cachedTokens: (sessionID) => cached.get(sessionID) ?? 0,
+      usage: (sessionID) => {
+        const last = lastStep.get(sessionID);
+        return {
+          contextTokens: last ? last.input + last.cacheRead + last.cacheWrite : 0,
+          cachedTokens: last?.cacheRead ?? 0,
+          outputTokens: last?.output ?? 0,
+        };
+      },
     });
 
     const control = createControl({
@@ -138,19 +157,27 @@ export default Plugin.define({
     void (async () => {
       try {
         for await (const event of ctx.event.subscribe({
-          types: ["session.step.ended"],
+          types: ["session.step.started", "session.step.ended"],
           signal: controller.signal,
         })) {
           const data = (event as any).data ?? {};
+          if ((event as any).type === "session.step.started") {
+            if (typeof data.assistantMessageID === "string" && typeof data.model?.id === "string") {
+              stepModels.set(data.assistantMessageID, data.model.id);
+            }
+            continue;
+          }
           if (typeof data.assistantMessageID === "string") {
             const reported = typeof data.cost === "number" ? data.cost : 0;
-            const served = router.status(data.sessionID)?.tier.model;
+            const served = stepModels.get(data.assistantMessageID) ?? router.status(data.sessionID)?.tier.model;
+            if (stepModels.size > 512) stepModels.clear();
             const price = served ? models.get(served)?.price : undefined;
             const estimate = price
               ? estimateStepCost(
                   {
                     input: data.tokens?.input,
                     output: data.tokens?.output,
+                    reasoning: data.tokens?.reasoning,
                     cacheRead: data.tokens?.cache?.read ?? data.tokens?.cacheRead,
                     cacheWrite: data.tokens?.cache?.write ?? data.tokens?.cacheWrite,
                   },
@@ -160,9 +187,14 @@ export default Plugin.define({
             const costUsd = reported > 0 ? reported : estimate;
             if (costUsd > 0) ledger.record({ id: data.assistantMessageID, at: Date.now(), costUsd });
           }
-          const read = data.tokens?.cache?.read ?? data.tokens?.cacheRead;
-          if (typeof data.sessionID === "string" && typeof read === "number") {
-            cached.set(data.sessionID, read);
+          if (typeof data.sessionID === "string") {
+            const tokens = data.tokens ?? {};
+            lastStep.set(data.sessionID, {
+              input: tokens.input ?? 0,
+              output: (tokens.output ?? 0) + (tokens.reasoning ?? 0),
+              cacheRead: tokens.cache?.read ?? tokens.cacheRead ?? 0,
+              cacheWrite: tokens.cache?.write ?? tokens.cacheWrite ?? 0,
+            });
           }
         }
       } catch {

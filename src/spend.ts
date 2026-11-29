@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Spend } from "./types";
 
@@ -37,12 +37,15 @@ export async function openLedger(path: string): Promise<SpendLedger> {
   const seen = new Set<string>();
   const entries: SpendEntry[] = [];
   let text = "";
+  let seenSize = 0;
   try {
     text = readFileSync(path, "utf8");
+    seenSize = statSync(path).size;
   } catch {
     text = "";
   }
-  for (const line of text.split("\n")) {
+  const ingest = (chunk: string) => {
+  for (const line of chunk.split("\n")) {
     if (!line.trim()) continue;
     try {
       const parsed = JSON.parse(line) as Partial<SpendEntry>;
@@ -56,6 +59,21 @@ export async function openLedger(path: string): Promise<SpendLedger> {
       continue;
     }
   }
+  };
+  ingest(text);
+
+  const refresh = () => {
+    try {
+      const size = statSync(path).size;
+      if (size <= seenSize) return;
+      const current = readFileSync(path, "utf8");
+      const fresh = current.slice(seenSize);
+      seenSize = size;
+      ingest(fresh);
+    } catch {
+      /* ignore */
+    }
+  };
 
   return {
     record(entry) {
@@ -70,6 +88,7 @@ export async function openLedger(path: string): Promise<SpendLedger> {
       }
     },
     snapshot(now = Date.now()) {
+      refresh();
       const day = dayKey(now);
       const month = monthKey(now);
       let todayUsd = 0;

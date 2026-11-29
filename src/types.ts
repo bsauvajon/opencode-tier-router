@@ -11,6 +11,8 @@ export interface Tier {
   name: string;
   model: string;
   variant: string | null;
+  /** Optional price override, used when the provider catalogue has no cost. */
+  usd?: { input: number; output: number; cacheRead: number; cacheWrite?: number };
 }
 
 export type Mode = "auto" | "shadow" | "off";
@@ -75,4 +77,11 @@ export interface SessionState {
   turn: number;
   forcedTier?: string;
   wouldIndex?: number;
+  lastRoutedTurn?: number;
+}
+
+export interface Usage {
+  contextTokens: number;
+  cachedTokens: number;
+  outputTokens: number;
 }
