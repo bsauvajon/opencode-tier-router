@@ -146,7 +146,7 @@ export function interpret(result: DecisionResult, tiers: Tier[]): JevDecision | 
   return { index, kind, confidence, costUsd: Math.min(cost, MAX_COST_USD) };
 }
 
-const parseModel = (ref: string): { providerID: string; id: string } => {
+export const parseModel = (ref: string): { providerID: string; id: string } => {
   const slash = ref.indexOf("/");
   if (slash <= 0) return { providerID: "opencode", id: ref };
   return { providerID: ref.slice(0, slash), id: ref.slice(slash + 1) };

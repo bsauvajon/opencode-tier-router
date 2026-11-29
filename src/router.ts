@@ -11,7 +11,7 @@ export interface Turn {
 
 export interface RouterDeps {
   config: () => RouterConfig;
-  tiers: TierInfo[];
+  tiers: () => TierInfo[];
   ledger: SpendLedger;
   askJev: (input: JevInput) => Promise<JevDecision | null>;
   readTurns: (sessionID: string) => Promise<Turn[]>;
@@ -51,7 +51,7 @@ export function createRouter(deps: RouterDeps): Router {
 
   const tierIndex = (name: string | undefined): number => {
     if (!name) return 0;
-    const index = deps.tiers.findIndex((info) => info.tier.name === name);
+    const index = deps.tiers().findIndex((info) => info.tier.name === name);
     return index >= 0 ? index : 0;
   };
 
@@ -59,7 +59,7 @@ export function createRouter(deps: RouterDeps): Router {
     let state = states.get(sessionID);
     if (!state) {
       const start = tierIndex(deps.config().fallbackTier);
-      const tier = deps.tiers[clamp(start)]?.tier;
+      const tier = deps.tiers()[clamp(start)]?.tier;
       state = {
         index: start,
         model: tier?.model ?? deps.config().sourceModelID,
@@ -72,7 +72,7 @@ export function createRouter(deps: RouterDeps): Router {
   };
 
   const clamp = (index: number): number =>
-    Math.min(deps.tiers.length - 1, Math.max(0, index));
+    Math.min(deps.tiers().length - 1, Math.max(0, index));
 
   const serve = (
     event: { model: { providerID: string; id: string; variant?: string } },
@@ -82,7 +82,7 @@ export function createRouter(deps: RouterDeps): Router {
     source: string,
     extra: Record<string, unknown> = {},
   ): void => {
-    const info = deps.tiers[clamp(index)];
+    const info = deps.tiers()[clamp(index)];
     if (!info) return;
     const state = stateFor(sessionID);
     state.model = info.tier.model;
@@ -106,7 +106,7 @@ export function createRouter(deps: RouterDeps): Router {
   };
 
   return {
-    tiers: () => deps.tiers,
+    tiers: () => deps.tiers(),
 
     async onModelResolve(event) {
       const config = deps.config();
@@ -120,7 +120,7 @@ export function createRouter(deps: RouterDeps): Router {
         const cheapest = 0;
         if (mode === "shadow") {
           state.wouldIndex = cheapest;
-          serve(event, state.index, sessionID, event.kind, "cheap", { wouldServe: deps.tiers[cheapest]?.tier.name });
+          serve(event, state.index, sessionID, event.kind, "cheap", { wouldServe: deps.tiers()[cheapest]?.tier.name });
           return;
         }
         state.index = cheapest;
@@ -163,7 +163,7 @@ export function createRouter(deps: RouterDeps): Router {
         });
         const decision = jev
           ? { index: jev.index, kind: jev.kind as TaskKind, confidence: jev.confidence }
-          : classifyHeuristically(signals, deps.tiers.length);
+          : classifyHeuristically(signals, deps.tiers().length);
         if (jev?.costUsd) {
           deps.ledger.record({
             id: `classifier:${sessionID}:${now()}`,
@@ -176,7 +176,7 @@ export function createRouter(deps: RouterDeps): Router {
         const isNewTurn = state.turn > (state.lastRoutedTurn ?? -1);
         const result = decide({
           config,
-          tiers: deps.tiers,
+          tiers: deps.tiers(),
           decision,
           state,
           spend,
@@ -188,7 +188,7 @@ export function createRouter(deps: RouterDeps): Router {
         if (mode === "shadow") {
           state.wouldIndex = result.index;
           serve(event, state.index, sessionID, event.kind, "sticky", {
-            wouldServe: deps.tiers[clamp(result.index)]?.tier.name,
+            wouldServe: deps.tiers()[clamp(result.index)]?.tier.name,
             wouldSource: result.source,
             confidence: decision.confidence,
           });
@@ -236,9 +236,9 @@ export function createRouter(deps: RouterDeps): Router {
     status(sessionID) {
       const state = states.get(sessionID);
       if (!state) return undefined;
-      const info = deps.tiers[clamp(state.index)];
+      const info = deps.tiers()[clamp(state.index)];
       if (!info) return undefined;
-      const would = state.wouldIndex === undefined ? undefined : deps.tiers[clamp(state.wouldIndex)]?.tier;
+      const would = state.wouldIndex === undefined ? undefined : deps.tiers()[clamp(state.wouldIndex)]?.tier;
       return {
         index: clamp(state.index),
         tier: info.tier,

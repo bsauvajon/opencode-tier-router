@@ -1,0 +1,107 @@
+import { expect, test } from "bun:test";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { loadConfigFile, openConfigStore } from "../src/configstore";
+import { createHandlers, type HandlerDeps } from "../src/rpc-handlers";
+import { createRouter } from "../src/router";
+import { fakeDeps } from "./helpers";
+
+const setup = async (overrides: Partial<HandlerDeps> = {}) => {
+  const path = join(mkdtempSync(join(tmpdir(), "tr-rpc-")), "config.json");
+  const store = await openConfigStore({ path, options: {} });
+  const base = fakeDeps({ jev: { index: 2, kind: "implement", confidence: 0.9, costUsd: 0 } });
+  const router = createRouter(base);
+  await router.onModelResolve({
+    sessionID: "ses_rpc",
+    kind: "primary",
+    model: { providerID: "opencode-go", id: "auto" },
+  } as never);
+  const emitted: number[] = [];
+  const deps: HandlerDeps = {
+    path,
+    store,
+    router,
+    ledger: base.ledger,
+    models: [
+      { model: "glm-5.3-flash", variants: ["low", "high", "max"], inputPrice: 0.15, outputPrice: 0.5, cacheReadPrice: 0.03, context: 1_000_000, maxOutput: 131_072 },
+    ],
+    checkTiers: () => [],
+    decisions: () => [],
+    probe: async () => ({ model: "opencode-go/jev-1.14", latencyMs: 42 }),
+    emit: (at) => emitted.push(at),
+    ...overrides,
+  };
+  return { path, store, handlers: createHandlers(deps), emitted };
+};
+
+test("getConfig renvoie la config, les erreurs et le catalogue", async () => {
+  const { handlers } = await setup();
+  const out = await handlers.getConfig({});
+  expect(out.config.mode).toBe("auto");
+  expect(out.models[0].variants).toContain("high");
+  expect(out.optionsIgnored).toBe(false);
+});
+
+test("saveConfig refuse une modification de providers", async () => {
+  const { handlers, store } = await setup();
+  const out = await handlers.saveConfig({
+    config: { ...JSON.parse(JSON.stringify(store.current())), providers: ["opencode"] },
+  });
+  expect(out.ok).toBe(false);
+  expect(out.errors[0]).toMatch(/restart/i);
+});
+
+test("saveConfig refuse un palier inconnu et ne touche pas au fichier", async () => {
+  const { handlers, path } = await setup({ checkTiers: () => ["tier pro: model nope not in catalog"] });
+  const before = readFileSync(path, "utf8");
+  const doc = JSON.parse(before);
+  const out = await handlers.saveConfig({ config: { ...doc, mode: "shadow" } });
+  expect(out.ok).toBe(false);
+  expect(out.errors[0]).toMatch(/nope/);
+  expect(readFileSync(path, "utf8")).toBe(before);
+});
+
+test("saveConfig valide remplace la config et émet changed", async () => {
+  const { handlers, store, emitted } = await setup();
+  const doc = JSON.parse(JSON.stringify(store.current()));
+  const out = await handlers.saveConfig({ config: { ...doc, mode: "shadow" } });
+  expect(out.ok).toBe(true);
+  expect(store.current().mode).toBe("shadow");
+  expect(emitted).toHaveLength(1);
+});
+
+test("status expose la dernière décision et la dépense", async () => {
+  const { handlers } = await setup({
+    decisions: () => [{ at: "2026-11-29T13:24:31.703Z", tier: "standard", source: "jev", model: "mimo-v2.6-pro" }],
+  });
+  const out = await handlers.status({});
+  expect(out.routingActive).toBe(true);
+  expect(out.lastDecision).toMatchObject({ tier: "standard" });
+  expect(out.spend).toHaveProperty("todayUsd");
+  expect(out.lastDecisions).toHaveLength(1);
+});
+
+test("status signale un routage inactif", async () => {
+  const { handlers } = await setup({ checkTiers: () => ["no priced tier"] });
+  const out = await handlers.status({});
+  expect(out.routingActive).toBe(false);
+  expect(out.fileErrors).toContain("no priced tier");
+});
+
+test("probeClassifier rapporte une erreur sans lever", async () => {
+  const { handlers } = await setup({
+    probe: async () => {
+      throw new Error("402 Insufficient balance");
+    },
+  });
+  const out = await handlers.probeClassifier({});
+  expect(out.ok).toBe(false);
+  expect(out.error).toContain("402");
+});
+
+test("probeClassifier rapporte la latence quand Jev répond", async () => {
+  const { handlers } = await setup();
+  const out = await handlers.probeClassifier({});
+  expect(out).toMatchObject({ ok: true, latencyMs: 42 });
+});

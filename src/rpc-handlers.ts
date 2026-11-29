@@ -1,0 +1,104 @@
+import { loadConfigFile, writeConfigFile, type ConfigStore } from "./configstore";
+import { parseConfigObject } from "./config";
+import type { Router } from "./router";
+import type { SpendLedger } from "./spend";
+import type { RouterConfig, Tier } from "./types";
+
+export interface ModelOption {
+  model: string;
+  variants: string[];
+  inputPrice: number;
+  outputPrice: number;
+  cacheReadPrice: number;
+  context: number;
+  maxOutput: number;
+}
+
+export interface HandlerDeps {
+  path: string;
+  store: ConfigStore;
+  router: Router;
+  ledger: SpendLedger;
+  models: ModelOption[];
+  checkTiers: (config: RouterConfig) => string[];
+  decisions: () => Record<string, unknown>[];
+  probe: () => Promise<{ model: string; latencyMs: number }>;
+  emit: (at: number) => void;
+  now?: () => number;
+}
+
+const asTiers = (config: unknown): Tier[] => parseConfigObject(config).tiers;
+
+/** Server side of the settings screen. Pure enough to test without a plugin context. */
+export function createHandlers(deps: HandlerDeps) {
+  const now = deps.now ?? Date.now;
+
+  return {
+    async getConfig(_input: Record<string, never>) {
+      return {
+        config: deps.store.current() as unknown as Record<string, unknown>,
+        models: deps.models as unknown as Record<string, unknown>[],
+        errors: [...deps.store.errors],
+        optionsIgnored: deps.store.optionsIgnored,
+      };
+    },
+
+    async saveConfig(input: { config: unknown }) {
+      const current = deps.store.current();
+      let next: RouterConfig;
+      try {
+        next = parseConfigObject(input.config);
+      } catch (error) {
+        return { ok: false, errors: [String((error as Error)?.message ?? error)] };
+      }
+      if (JSON.stringify(next.providers) !== JSON.stringify(current.providers)) {
+        return {
+          ok: false,
+          errors: ["restart required: providers changed; edit the file and restart OpenCode"],
+        };
+      }
+      const tierErrors = deps.checkTiers(next);
+      if (tierErrors.length > 0) return { ok: false, errors: tierErrors };
+
+      const written = await writeConfigFile(deps.path, input.config);
+      if (!written.ok) return written;
+
+      deps.store.replace(next);
+      deps.emit(now());
+      return { ok: true, errors: [] };
+    },
+
+    async status(_input: Record<string, never>) {
+      const config = deps.store.current();
+      const decisions = deps.decisions();
+      const tierErrors = deps.checkTiers(config);
+      return {
+        mode: config.mode,
+        routingActive: tierErrors.length === 0 && config.tiers.length >= 2,
+        lastDecision: decisions[0] ?? null,
+        spend: deps.ledger.snapshot(now()) as unknown as Record<string, unknown>,
+        lastDecisions: decisions,
+        fileErrors: [...deps.store.errors, ...tierErrors],
+        optionsIgnored: deps.store.optionsIgnored,
+      };
+    },
+
+    async probeClassifier(_input: Record<string, never>) {
+      const started = Date.now();
+      try {
+        const result = await deps.probe();
+        return { ok: true, model: result.model, latencyMs: result.latencyMs || Date.now() - started };
+      } catch (error) {
+        return { ok: false, error: String((error as Error)?.message ?? error).slice(0, 300) };
+      }
+    },
+  };
+}
+
+/** Reads back a document after a save, for callers that need the persisted form. */
+export async function reloadFromDisk(path: string, options: unknown) {
+  return loadConfigFile(path, options);
+}
+
+export type Handlers = ReturnType<typeof createHandlers>;
+export type TierLoader = typeof asTiers;

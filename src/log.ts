@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 /**
@@ -14,4 +14,25 @@ export function createJsonlLogger(path: string): (event: Record<string, unknown>
       /* ignore */
     }
   };
+}
+
+/** Last `limit` decision entries, newest first. Bad lines are skipped. */
+export function readDecisions(path: string, limit: number): Record<string, unknown>[] {
+  let text = "";
+  try {
+    text = readFileSync(path, "utf8");
+  } catch {
+    return [];
+  }
+  const lines = text.trim().split("\n").filter(Boolean).slice(-limit).reverse();
+  const entries: Record<string, unknown>[] = [];
+  for (const line of lines) {
+    try {
+      const parsed = JSON.parse(line) as unknown;
+      if (typeof parsed === "object" && parsed !== null) entries.push(parsed as Record<string, unknown>);
+    } catch {
+      continue;
+    }
+  }
+  return entries;
 }
