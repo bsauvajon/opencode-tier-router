@@ -4,7 +4,14 @@ Plugin OpenCode V2 qui choisit, à chaque requête d'une session `auto`, le coup
 **modèle + variant** d'un palier de coût, sur avis de Jev.
 
 - Jev est fourni par le provider `opencode` (`opencode/jev-1.13-free`) : pas de clé
-  externe, pas de facturation séparée.
+  externe, pas de facturation.
+  Attention : le plan OpenCode Go ne couvre que les requêtes vers le provider
+  `opencode-go` (message serveur exact : « OpenCode Go covers only requests to the
+  OpenCode Go provider »). Les variantes payantes de Jev (`jev-1.13`, `jev-1.14`)
+  sont facturées aux crédits OpenCode Models et répondent `402 Insufficient
+  balance` sans crédit, même si la console les affiche comme activées — la console
+  montre la visibilité catalogue, pas la couverture du plan. `jev-1.13-free`
+  répond avec `billing_source: "free"` et un coût de 0.
 - Le routage reste **dans le même provider** (`opencode-go` par défaut), via le hook
   natif `experimental.model.resolve` : aucune réécriture HTTP, l'authentification
   et la connexion restent celles d'OpenCode.
