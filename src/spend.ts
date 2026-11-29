@@ -1,0 +1,84 @@
+import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
+import { dirname } from "node:path";
+import type { Spend } from "./types";
+
+export interface SpendEntry {
+  id: string;
+  at: number;
+  costUsd: number;
+}
+
+export interface SpendLedger {
+  record(entry: SpendEntry): void;
+  snapshot(now?: number): Spend;
+}
+
+const pad = (value: number) => String(value).padStart(2, "0");
+
+/** Local calendar day, `YYYY-MM-DD`. */
+export function dayKey(ts: number): string {
+  const d = new Date(ts);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** Local calendar month, `YYYY-MM`. */
+export function monthKey(ts: number): string {
+  const d = new Date(ts);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+}
+
+/**
+ * Append-only, machine-wide spend journal. Every project that loads the
+ * plugin sees the same `session.step.ended` events, so entries are keyed by
+ * assistant message ID and counted once.
+ */
+export async function openLedger(path: string): Promise<SpendLedger> {
+  mkdirSync(dirname(path), { recursive: true });
+  const seen = new Set<string>();
+  const entries: SpendEntry[] = [];
+  let text = "";
+  try {
+    text = readFileSync(path, "utf8");
+  } catch {
+    text = "";
+  }
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      const parsed = JSON.parse(line) as Partial<SpendEntry>;
+      if (typeof parsed.id !== "string" || typeof parsed.at !== "number" || typeof parsed.costUsd !== "number") {
+        continue;
+      }
+      if (seen.has(parsed.id)) continue;
+      seen.add(parsed.id);
+      entries.push({ id: parsed.id, at: parsed.at, costUsd: parsed.costUsd });
+    } catch {
+      continue;
+    }
+  }
+
+  return {
+    record(entry) {
+      if (!entry.id || !Number.isFinite(entry.costUsd) || entry.costUsd <= 0) return;
+      if (seen.has(entry.id)) return;
+      seen.add(entry.id);
+      entries.push(entry);
+      try {
+        appendFileSync(path, `${JSON.stringify(entry)}\n`, "utf8");
+      } catch {
+        /* an unwritable ledger must never break a request */
+      }
+    },
+    snapshot(now = Date.now()) {
+      const day = dayKey(now);
+      const month = monthKey(now);
+      let todayUsd = 0;
+      let monthUsd = 0;
+      for (const entry of entries) {
+        if (dayKey(entry.at) === day) todayUsd += entry.costUsd;
+        if (monthKey(entry.at) === month) monthUsd += entry.costUsd;
+      }
+      return { todayUsd, monthUsd };
+    },
+  };
+}

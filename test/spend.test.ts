@@ -1,0 +1,41 @@
+import { expect, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { dayKey, monthKey, openLedger } from "../src/spend";
+
+const dir = () => mkdtempSync(join(tmpdir(), "tier-router-spend-"));
+
+test("déduplique par identifiant de message", async () => {
+  const l = await openLedger(join(dir(), "spend.jsonl"));
+  l.record({ id: "msg_1", at: Date.now(), costUsd: 0.5 });
+  l.record({ id: "msg_1", at: Date.now(), costUsd: 0.5 });
+  expect(l.snapshot().todayUsd).toBeCloseTo(0.5);
+});
+
+test("relit le journal au démarrage", async () => {
+  const path = join(dir(), "spend.jsonl");
+  const a = await openLedger(path);
+  a.record({ id: "msg_a", at: Date.now(), costUsd: 0.25 });
+  const b = await openLedger(path);
+  expect(b.snapshot().todayUsd).toBeCloseTo(0.25);
+});
+
+test("ignore les entrées d'un autre jour pour le total du jour", async () => {
+  const l = await openLedger(join(dir(), "spend.jsonl"));
+  l.record({ id: "old", at: Date.now() - 3 * 86_400_000, costUsd: 9 });
+  expect(l.snapshot().todayUsd).toBe(0);
+});
+
+test("ignore une ligne corrompue sans refuser de démarrer", async () => {
+  const path = join(dir(), "spend.jsonl");
+  await Bun.write(path, "not json\n" + JSON.stringify({ id: "ok", at: Date.now(), costUsd: 0.1 }) + "\n");
+  const l = await openLedger(path);
+  expect(l.snapshot().todayUsd).toBeCloseTo(0.1);
+});
+
+test("les clés de jour et de mois sont locales", () => {
+  const ts = new Date(2026, 0, 5, 12).getTime();
+  expect(dayKey(ts)).toBe("2026-01-05");
+  expect(monthKey(ts)).toBe("2026-01");
+});
