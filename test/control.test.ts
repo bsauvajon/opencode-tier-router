@@ -1,0 +1,55 @@
+import { expect, test } from "bun:test";
+import { parseConfig } from "../src/config";
+import { createControl, formatStatus } from "../src/control";
+import { createRouter } from "../src/router";
+import { fakeDeps } from "./helpers";
+
+const router = () => createRouter(fakeDeps({ jev: { index: 0, kind: "chat", confidence: 0.9, costUsd: 0 } }));
+
+test("le statut affiche palier, mode et dépense du jour", () => {
+  const s = formatStatus({
+    index: 2,
+    tier: { name: "standard", model: "mimo-v2.6-pro", variant: null },
+    spend: { todayUsd: 0.42, monthUsd: 3.1 },
+    mode: "auto",
+  });
+  expect(s).toContain("standard");
+  expect(s).toContain("mimo-v2.6-pro");
+  expect(s).toContain("0.42");
+  expect(s).toContain("auto");
+});
+
+test("en shadow, le statut montre aussi la décision non appliquée", () => {
+  const s = formatStatus({
+    index: 0,
+    tier: { name: "quick", model: "glm-5.3-flash", variant: "low" },
+    wouldTier: { name: "strong", model: "kimi-k3.1-pro", variant: "high" },
+    spend: { todayUsd: 0, monthUsd: 0 },
+    mode: "shadow",
+  });
+  expect(s).toContain("would: strong");
+});
+
+test("forcer un palier inconnu renvoie une erreur lisible", async () => {
+  const c = createControl({ router: router(), config: parseConfig({}).config, notify: async () => {} });
+  await expect(c.tool.execute({ tier: "nope" }, { sessionID: "ses_1" })).rejects.toThrow(/unknown tier/);
+});
+
+test("forcer null libère le forçage", async () => {
+  const c = createControl({ router: router(), config: parseConfig({}).config, notify: async () => {} });
+  const result = await c.tool.execute({ tier: null }, { sessionID: "ses_1" });
+  expect(result.content).toContain("released");
+});
+
+test("forcer un palier connu le transmet au routeur", async () => {
+  const r = router();
+  const c = createControl({ router: r, config: parseConfig({}).config, notify: async () => {} });
+  const result = await c.tool.execute({ tier: "max" }, { sessionID: "ses_1" });
+  expect(result.content).toContain("max");
+  await r.onModelResolve({
+    sessionID: "ses_1",
+    kind: "primary",
+    model: { providerID: "opencode-go", id: "auto" },
+  } as any);
+  expect(r.status("ses_1")?.tier.name).toBe("max");
+});

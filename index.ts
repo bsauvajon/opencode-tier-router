@@ -2,6 +2,7 @@ import { Plugin } from "@opencode/plugin";
 import { ALIAS_ID, registerAlias } from "./src/alias";
 import { parseConfig, validateTiers } from "./src/config";
 import { askJev } from "./src/jev";
+import { createControl } from "./src/control";
 import { createJsonlLogger } from "./src/log";
 import { toTierInfos } from "./src/policy";
 import { createRouter } from "./src/router";
@@ -97,6 +98,29 @@ export default Plugin.define({
           .slice(-4);
       },
       cachedTokens: (sessionID) => cached.get(sessionID) ?? 0,
+    });
+
+    const control = createControl({
+      router,
+      config,
+      notify: async (sessionID, text) => {
+        await ctx.session.synthetic({ sessionID, text } as never);
+      },
+    });
+    await ctx.command.transform((editor) => {
+      editor.add({
+        name: control.command.name,
+        description: control.command.description,
+        execute: (input) => control.command.execute(input as never),
+      });
+    });
+    await ctx.tool.transform((editor) => {
+      editor.add({
+        name: control.tool.name,
+        description: control.tool.description,
+        input: control.tool.input as never,
+        execute: (input, context) => control.tool.execute(input as never, context as never),
+      });
     });
 
     for (const providerID of config.providers) {
