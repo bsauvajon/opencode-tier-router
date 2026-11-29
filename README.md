@@ -38,18 +38,38 @@ ln -s "$PWD" ~/.config/opencode/plugins/tier-router
 then in `~/.config/opencode/opencode.json`:
 
 ```jsonc
-{
-  "plugins": [
-    {
-      "package": "./plugins/tier-router",
-      "options": { "providers": ["opencode-go"] }
-    }
-  ]
-}
+{ "plugins": [{ "package": "./plugins/tier-router" }] }
 ```
 
 Select `opencode-go/auto` as the model afterwards. Check that the plugin loaded
 with `opencode models | grep opencode-go/auto`.
+
+## Configuration
+
+There is exactly one source of settings:
+`~/.local/share/opencode/tier-router/config.json`. It is created with the
+defaults on first start. Nothing is read from `opencode.json`; if options were
+present on that first start, they are copied once into the file and a banner in
+the screen then asks you to remove them.
+
+Edit it from **Settings → Tier Router** in OpenCode Desktop or the web app: the
+screen covers the routing mode, the budget, the whole tier table (model, variant,
+optional `usd` override), the classifier, the cache/downgrade knobs and the
+per-task-kind floors. Saves are validated against the live catalogue, written
+atomically, and applied to every running instance without a restart.
+
+A file that stops parsing leaves the defaults active and shows the error; a file
+whose tiers are no longer in the catalogue stops routing instead of silently
+falling back, and says which tier is wrong.
+
+After changing anything under `src/gui/`, rebuild the bundle and reload:
+
+```bash
+bun run build && opencode reload
+```
+
+`dist/gui-experimental.cjs` is committed because a symlinked local plugin has no
+build step of its own; `bun test` fails if it is older than the sources.
 
 ## Default tiers
 
@@ -74,9 +94,9 @@ inactive.
 
 ## Options
 
-| option | default | purpose |
+| key | default | purpose |
 | --- | --- | --- |
-| `providers` | `["opencode-go"]` | Providers where the `auto` alias is added and the hooks are installed. |
+| `providers` | `["opencode-go"]` | Providers where the `auto` alias is added and the hooks are installed. Read-only in the screen: changing it needs a restart. |
 | `mode` | `"auto"` | `auto`, `shadow` (log without applying), `off`. |
 | `tiers` | the table above | `[{ name, model, variant, usd? }]`; `variant: null` only when the model exposes no effort control; `usd` (`input`, `output`, `cacheRead`, `cacheWrite`) replaces a price missing from the catalogue. |
 | `classifier.model` | `"opencode-go/jev-1.14"` | Decision model (falls back to `opencode-go/jev-1.13`). |
@@ -91,8 +111,8 @@ inactive.
 | `cache.maxPenaltyUsd` | `0.05` | Minimum saving required to change with a warm cache. |
 | `downgradeDelta` | `1` | Minimum accepted drop, and only on the next user turn. |
 | `fallbackTier` | `"quick"` | Tier served until a decision has been taken. |
-| `decisionsLogPath` | `~/.local/share/opencode/tier-router/decisions.jsonl` | Decision log (metadata only). |
-| `ledgerPath` | `~/.local/share/opencode/tier-router/spend.jsonl` | Spend ledger. |
+| — | `~/.local/share/opencode/tier-router/decisions.jsonl` | Decision log (metadata only), fixed. |
+| — | `~/.local/share/opencode/tier-router/spend.jsonl` | Spend ledger, fixed. |
 
 ## Decision
 
@@ -151,6 +171,7 @@ As a result the budget remains an **estimate**, not an invoice.
 
 ## Known limitations
 
+- The settings screen uses the experimental GUI plugin API (`./gui-experimental`); a rename there can break the page until the plugin is updated.
 - `experimental.model.resolve` and `experimental.generate.decisions` are marked
   experimental: an OpenCode change can break them. The plugin logs the error and
   lets the request go out on the current tier.
