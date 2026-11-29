@@ -1,13 +1,134 @@
 import { Plugin } from "@opencode/plugin";
 import { ALIAS_ID, registerAlias } from "./src/alias";
+import { parseConfig, validateTiers } from "./src/config";
+import { askJev } from "./src/jev";
+import { createJsonlLogger } from "./src/log";
+import { toTierInfos } from "./src/policy";
+import { createRouter } from "./src/router";
+import { openLedger } from "./src/spend";
+
+const MAX_TURN_CHARS = 2_000;
+
+const textOf = (message: any): string => {
+  if (typeof message?.text === "string") return message.text.slice(0, MAX_TURN_CHARS);
+  const content = Array.isArray(message?.content) ? message.content : [];
+  return content
+    .filter((part: any) => part?.type === "text" && typeof part.text === "string")
+    .map((part: any) => part.text as string)
+    .join("\n")
+    .slice(0, MAX_TURN_CHARS);
+};
 
 export default Plugin.define({
   id: "tier-router",
   async setup(ctx) {
+    const { config } = parseConfig(ctx.options);
+
     await registerAlias(ctx, {
-      providers: (ctx.options.providers as string[] | undefined) ?? ["opencode-go"],
+      providers: config.providers,
       aliasID: ALIAS_ID,
-      sourceModelID: (ctx.options.sourceModelID as string | undefined) ?? "glm-5.3-flash",
+      sourceModelID: config.sourceModelID,
     });
+
+    const catalog = new Map<string, { variants: string[] }>();
+    const models = new Map<
+      string,
+      { price: { input: number; output: number; cacheRead: number; cacheWrite: number }; context: number; output: number }
+    >();
+    const listed = await ctx.model.list();
+    for (const model of (listed as any).data as any[]) {
+      if (!config.providers.includes(model.providerID)) continue;
+      const id = (model.modelID ?? model.id) as string;
+      catalog.set(id, { variants: (model.variants ?? []).map((variant: any) => variant.id) });
+      const cost = model.cost?.[0];
+      if (cost) {
+        models.set(id, {
+          price: {
+            input: cost.input,
+            output: cost.output,
+            cacheRead: cost.cache?.read ?? 0,
+            cacheWrite: cost.cache?.write ?? 0,
+          },
+          context: model.limit.context,
+          output: model.limit.output,
+        });
+      }
+    }
+
+    const explicit = Array.isArray((ctx.options as { tiers?: unknown }).tiers);
+    const validated = validateTiers(config.tiers, catalog, explicit);
+    config.tiers = validated.tiers;
+    const log = createJsonlLogger(config.decisionsLogPath);
+    for (const warning of validated.warnings) log({ at: new Date().toISOString(), source: "config", warning });
+
+    const tiers = toTierInfos(config.tiers, models);
+    if (tiers.length < 2) {
+      log({ at: new Date().toISOString(), source: "config", error: "fewer than 2 priced tiers" });
+      return;
+    }
+
+    const ledger = await openLedger(config.ledgerPath);
+    const cached = new Map<string, number>();
+
+    const router = createRouter({
+      config,
+      tiers,
+      ledger,
+      log,
+      askJev: (input) =>
+        askJev(
+          {
+            decisions: (request) => ctx.experimental.generate.decisions(request as never),
+            config,
+            onError: (message) => log({ at: new Date().toISOString(), source: "jev-error", message }),
+          },
+          input,
+        ),
+      readTurns: async (sessionID) => {
+        const messages = await ctx.session.context({ sessionID } as never);
+        return (messages as any[])
+          .filter((message) => message?.type === "user" || message?.type === "assistant")
+          .slice(-6)
+          .map((message) => ({
+            role: message.type === "user" ? ("user" as const) : ("assistant" as const),
+            text: textOf(message),
+          }))
+          .filter((turn) => turn.text.length > 0)
+          .slice(-4);
+      },
+      cachedTokens: (sessionID) => cached.get(sessionID) ?? 0,
+    });
+
+    for (const providerID of config.providers) {
+      await ctx.session.hook(
+        "experimental.model.resolve",
+        (event) => router.onModelResolve(event as never),
+        { providerID },
+      );
+    }
+    await ctx.session.hook("prompt", (event) => router.onPrompt(event as never));
+
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        for await (const event of ctx.event.subscribe({
+          types: ["session.step.ended"],
+          signal: controller.signal,
+        })) {
+          const data = (event as any).data ?? {};
+          if (typeof data.assistantMessageID === "string" && typeof data.cost === "number" && data.cost > 0) {
+            ledger.record({ id: data.assistantMessageID, at: Date.now(), costUsd: data.cost });
+          }
+          const read = data.tokens?.cache?.read ?? data.tokens?.cacheRead;
+          if (typeof data.sessionID === "string" && typeof read === "number") {
+            cached.set(data.sessionID, read);
+          }
+        }
+      } catch {
+        /* the subscription ends when the plugin unloads */
+      }
+    })();
+
+    return () => controller.abort();
   },
 });

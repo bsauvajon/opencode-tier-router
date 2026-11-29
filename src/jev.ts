@@ -46,6 +46,7 @@ export interface JevDeps {
     questions: DecisionQuestion[];
   }) => Promise<DecisionResult>;
   config: RouterConfig;
+  onError?: (message: string) => void;
 }
 
 export interface JevInput {
@@ -173,6 +174,7 @@ export async function askJev(deps: JevDeps, input: JevInput): Promise<JevDecisio
       continue;
     }
     const message = String((outcome.error as Error)?.message ?? "");
+    deps.onError?.(message.slice(0, 200));
     if (!/model|not found|unknown|unsupported/i.test(message)) return null;
   }
   return null;

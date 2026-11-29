@@ -68,7 +68,7 @@ test("le second modèle est tenté quand le premier est inconnu", async () => {
     {
       decisions: async (input: any) => {
         seen.push(input.model.id);
-        if (input.model.id === "jev-1.14") throw new Error("model not found");
+        if (input.model.id === "jev-1.13-free") throw new Error("model not found");
         return {
           answers: [{ type: "score", name: "deserved_tier", score: 2, probabilities: [], confidence: 0.7 }],
         };
@@ -81,7 +81,7 @@ test("le second modèle est tenté quand le premier est inconnu", async () => {
       spendTodayUsd: 0,
     },
   );
-  expect(seen).toEqual(["jev-1.14", "jev-1.13"]);
+  expect(seen).toEqual(["jev-1.13-free", "jev-1.13"]);
   expect(r?.index).toBe(2);
 });
 
@@ -100,4 +100,25 @@ test("un timeout rend la main sans attendre", async () => {
   );
   expect(r).toBeNull();
   expect(Date.now() - started).toBeLessThan(2_000);
+});
+
+test("rapporte l'erreur du classifieur sans lever", async () => {
+  const seen: string[] = [];
+  const r = await askJev(
+    {
+      decisions: async () => {
+        throw new Error("ModelNotFound: jev-1.13-free");
+      },
+      config: parseConfig({}).config,
+      onError: (message) => seen.push(message),
+    },
+    {
+      signals: { promptText: "implémente le endpoint", contextTokens: 0, lastCachedTokens: 0, recentErrors: 0 },
+      turns: [],
+      spendTodayUsd: 0,
+    },
+  );
+  expect(r).toBeNull();
+  expect(seen.length).toBe(2);
+  expect(seen[0]).toContain("jev-1.13-free");
 });

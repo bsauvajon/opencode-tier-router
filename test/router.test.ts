@@ -1,0 +1,101 @@
+import { expect, test } from "bun:test";
+import { createRouter } from "../src/router";
+import { fakeDeps } from "./helpers";
+
+const resolve = (sessionID: string, kind: string, id = "auto") => ({
+  sessionID,
+  kind,
+  model: { providerID: "opencode-go", id } as { providerID: string; id: string; variant?: string },
+});
+
+test("remplace auto par le palier décidé", async () => {
+  const r = createRouter(fakeDeps({ jev: { index: 3, kind: "implement", confidence: 0.9, costUsd: 0 } }));
+  const event = resolve("ses_1", "primary");
+  await r.onModelResolve(event as any);
+  expect(event.model).toEqual({ providerID: "opencode-go", id: "qwen4-max", variant: "high" });
+});
+
+test("en shadow, sert le palier de repli et n'applique pas la décision", async () => {
+  const r = createRouter(
+    fakeDeps({ jev: { index: 4, kind: "debug", confidence: 0.9, costUsd: 0 }, mode: "shadow" }),
+  );
+  const event = resolve("ses_2", "primary");
+  await r.onModelResolve(event as any);
+  expect(event.model.id).toBe("glm-5.3-flash");
+  expect(r.status("ses_2")?.wouldTier?.name).toBe("strong");
+});
+
+test("ne touche jamais un modèle qui n'est pas auto", async () => {
+  const r = createRouter(fakeDeps({ jev: { index: 4, kind: "plan", confidence: 0.9, costUsd: 0 } }));
+  const event = resolve("ses_3", "primary", "kimi-k3.1-pro");
+  await r.onModelResolve(event as any);
+  expect(event.model).toEqual({ providerID: "opencode-go", id: "kimi-k3.1-pro" });
+});
+
+test("une panne Jev laisse la requête partir sur l'état courant", async () => {
+  const r = createRouter(fakeDeps({ jev: null, throws: true }));
+  const event = resolve("ses_4", "primary");
+  await expect(r.onModelResolve(event as any)).resolves.toBeUndefined();
+  expect(event.model.id).toBe("glm-5.3-flash");
+});
+
+test("compaction et generate vont au palier le moins cher", async () => {
+  const r = createRouter(fakeDeps({ jev: { index: 5, kind: "plan", confidence: 0.9, costUsd: 0 } }));
+  for (const kind of ["compaction", "generate"]) {
+    const event = resolve(`ses_5_${kind}`, kind);
+    await r.onModelResolve(event as any);
+    expect(event.model.id).toBe("glm-5.3-flash");
+  }
+});
+
+test("prompt très court : pas d'appel Jev", async () => {
+  const deps = fakeDeps({ jev: { index: 5, kind: "chat", confidence: 0.9, costUsd: 0 }, prompt: "" });
+  const r = createRouter(deps);
+  await r.onModelResolve(resolve("ses_6", "primary") as any);
+  expect(deps.calls).toBe(0);
+});
+
+test("écrit une décision exploitable dans le journal", async () => {
+  const lines: string[] = [];
+  const r = createRouter(
+    fakeDeps({
+      jev: { index: 2, kind: "refactor", confidence: 0.7, costUsd: 0.0001 },
+      log: (e) => lines.push(JSON.stringify(e)),
+    }),
+  );
+  await r.onModelResolve(resolve("ses_7", "primary") as any);
+  const entry = JSON.parse(lines.at(-1)!);
+  expect(entry).toMatchObject({
+    sessionID: "ses_7",
+    kind: "primary",
+    source: "jev",
+    tier: "standard",
+    model: "mimo-v2.6-pro",
+    variant: null,
+  });
+  expect(JSON.stringify(entry)).not.toContain("promptText");
+});
+
+test("un forçage de palier est respecté puis libéré", async () => {
+  const r = createRouter(fakeDeps({ jev: { index: 0, kind: "chat", confidence: 0.9, costUsd: 0 } }));
+  r.setForced("ses_8", "max");
+  const forced = resolve("ses_8", "primary");
+  await r.onModelResolve(forced as any);
+  expect(forced.model.id).toBe("gemini-4-argon");
+  r.setForced("ses_8", null);
+  const released = resolve("ses_8", "primary");
+  await r.onModelResolve(released as any);
+  expect(released.model.id).toBe("glm-5.3-flash");
+  expect(r.status("ses_8")?.tier.name).toBe("quick");
+});
+
+test("la continuation lit le dernier message utilisateur, pas la réponse de l'assistant", async () => {
+  const deps = fakeDeps({ jev: { index: 1, kind: "implement", confidence: 0.8, costUsd: 0 } });
+  deps.readTurns = async () => [
+    { role: "user" as const, text: "implémente le endpoint de paiement avec idempotence" },
+    { role: "assistant" as const, text: "ok" },
+  ];
+  const r = createRouter(deps);
+  await r.onModelResolve(resolve("ses_9", "primary") as any);
+  expect(deps.calls).toBe(1);
+});

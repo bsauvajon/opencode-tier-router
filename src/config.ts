@@ -74,7 +74,7 @@ export function parseConfig(options: unknown): { config: RouterConfig; warnings:
       mode: mode as Mode,
       tiers: parseTiers(raw.tiers) ?? DEFAULT_TIERS.map((tier) => ({ ...tier })),
       classifier: {
-        model: typeof classifier.model === "string" ? classifier.model : "opencode/jev-1.14",
+        model: typeof classifier.model === "string" ? classifier.model : "opencode/jev-1.13-free",
         timeoutMs: numberOr(classifier.timeoutMs, "classifier.timeoutMs", 900),
         minPromptChars: numberOr(classifier.minPromptChars, "classifier.minPromptChars", 12),
         confidenceThreshold: numberOr(
