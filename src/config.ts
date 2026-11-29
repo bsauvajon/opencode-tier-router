@@ -68,8 +68,8 @@ const parseTiers = (value: unknown): Tier[] | undefined => {
   });
 };
 
-/** Parses plugin options into a complete configuration. Never touches the network. */
-export function parseConfig(options: unknown): { config: RouterConfig; warnings: string[] } {
+/** Parses a config document (file or legacy options) into a complete configuration. Never touches the network. */
+export function parseConfigObject(options: unknown): RouterConfig {
   const raw = isObject(options) ? options : {};
   const classifier = isObject(raw.classifier) ? raw.classifier : {};
   const budget = isObject(raw.budget) ? raw.budget : {};
@@ -84,8 +84,7 @@ export function parseConfig(options: unknown): { config: RouterConfig; warnings:
     : DEFAULT_KIND_MINIMUM;
 
   return {
-    warnings: [],
-    config: {
+    
       providers,
       aliasID: typeof raw.aliasID === "string" ? raw.aliasID : "auto",
       sourceModelID: typeof raw.sourceModelID === "string" ? raw.sourceModelID : "glm-5.3-flash",
@@ -119,9 +118,13 @@ export function parseConfig(options: unknown): { config: RouterConfig; warnings:
         typeof raw.decisionsLogPath === "string"
           ? raw.decisionsLogPath
           : join(DEFAULT_DIR, "decisions.jsonl"),
-      ledgerPath: typeof raw.ledgerPath === "string" ? raw.ledgerPath : join(DEFAULT_DIR, "spend.jsonl"),
-    },
-  };
+    ledgerPath: typeof raw.ledgerPath === "string" ? raw.ledgerPath : join(DEFAULT_DIR, "spend.jsonl"),
+  } as RouterConfig;
+}
+
+/** Backwards-compatible wrapper used by tests and legacy call sites. */
+export function parseConfig(options: unknown): { config: RouterConfig; warnings: string[] } {
+  return { config: parseConfigObject(options), warnings: [] };
 }
 
 export interface CatalogEntry {
