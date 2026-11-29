@@ -111,6 +111,7 @@ export function decide(input: DecisionInput): Decision {
   let target = clampIndex(decision.index, tiers);
   const minimum = indexOfTier(tiers, config.kindMinimumTier[decision.kind]);
   if (minimum !== undefined && target < minimum) target = minimum;
+  const afterKindFloor = target;
 
   if (!fits(tiers[target], signals.contextTokens, outputTokens)) {
     const affordable = tiers.findIndex((tier) => fits(tier, signals.contextTokens, outputTokens));
@@ -132,7 +133,7 @@ export function decide(input: DecisionInput): Decision {
       ) {
         target -= 1;
       }
-      if (target !== clampIndex(decision.index, tiers)) return at(target, "budget");
+      if (target !== afterKindFloor) return at(target, "budget");
     } else {
       return at(0, "budget");
     }
