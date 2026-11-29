@@ -1,39 +1,41 @@
 # opencode-tier-router
 
-Plugin OpenCode V2 qui choisit, à chaque requête d'une session `auto`, le couple
-**modèle + variant** d'un palier de coût, sur avis de Jev.
+English | [Français](README.fr.md)
 
-- Jev est fourni par le plan OpenCode Go : `opencode-go/jev-1.14`, réponse
-  `billing_source: "go-plus"`, coût 0. Pas de clé externe.
-  Les modèles de décision n'apparaissent ni dans `opencode models` ni dans le
-  sélecteur de chat (type `decision`), mais `https://opencode.ai/inference/go/v1/models`
-  les liste bien. Ne pas viser `opencode/jev-1.14` (provider Zen) : cette route est
-  facturée aux crédits OpenCode Models et répond `402` sans crédit.
-- Le routage reste **dans le même provider** (`opencode-go` par défaut), via le hook
-  natif `experimental.model.resolve` : aucune réécriture HTTP, l'authentification
-  et la connexion restent celles d'OpenCode.
-- Si Jev est lent, indisponible ou sans crédit, une heuristique locale prend le
-  relais. Une panne du classifieur ne bloque jamais la requête.
+An OpenCode V2 plugin that picks the **model + variant** pair of a cost tier for
+every request in an `auto` session, on Jev's advice.
 
-## Ce que ça ne fait pas
+- Jev ships with the OpenCode Go plan: `opencode-go/jev-1.14`, answered with
+  `billing_source: "go-plus"` and cost 0. No external key.
+  Decision models appear neither in `opencode models` nor in the chat picker
+  (their type is `decision`), but `https://opencode.ai/inference/go/v1/models`
+  does list them. Do not target `opencode/jev-1.14` (the Zen provider): that
+  route is billed to OpenCode Models credits and answers `402` without them.
+- Routing stays **inside the same provider** (`opencode-go` by default) through
+  the native `experimental.model.resolve` hook: no HTTP rewriting, and
+  authentication and the connection remain OpenCode's.
+- When Jev is slow, unavailable or out of credit, a local heuristic takes over.
+  A classifier failure never blocks the request.
 
-- Pas de routage vers un autre provider : OpenCode refuse un modèle hors du
-  provider de la requête.
-- Pas de routage par outil ni par sous-agent.
-- Pas de gestion de quota temps réel : le budget vient de ce qu'OpenCode rapporte
-  (`session.step.ended`), pas d'un appel API.
-- Pas de remplacement de `/model` : seules les sessions qui utilisent
-  `opencode-go/auto` sont routées.
+## What it does not do
+
+- No cross-provider routing: OpenCode rejects a model outside the request's
+  provider.
+- No per-tool or per-subagent routing.
+- No real-time quota handling: the budget is an estimate derived from the token
+  usage OpenCode reports (`session.step.started` / `session.step.ended`), not an
+  API lookup.
+- No replacement for `/model`: only sessions on `opencode-go/auto` are routed.
 
 ## Installation
 
-Le code vit dans ce dépôt et est lié depuis la config OpenCode :
+The code lives in this repository and is linked from the OpenCode config:
 
 ```bash
 ln -s "$PWD" ~/.config/opencode/plugins/tier-router
 ```
 
-puis dans `~/.config/opencode/opencode.json` :
+then in `~/.config/opencode/opencode.json`:
 
 ```jsonc
 {
@@ -46,12 +48,12 @@ puis dans `~/.config/opencode/opencode.json` :
 }
 ```
 
-Sélectionner ensuite `opencode-go/auto` comme modèle. Le chargement du plugin se
-vérifie par `opencode models | grep opencode-go/auto`.
+Select `opencode-go/auto` as the model afterwards. Check that the plugin loaded
+with `opencode models | grep opencode-go/auto`.
 
-## Paliers par défaut
+## Default tiers
 
-| palier | modèle | variant | $/M in → out | cache read | ctx / out |
+| tier | model | variant | $/M in → out | cache read | ctx / out |
 | --- | --- | --- | --- | --- | --- |
 | `quick` | glm-5.3-flash | `low` | 0.15 → 0.50 | 0.03 | 1M / 131k |
 | `light` | deepseek-v4.1-flash | `low` | 0.15 → 0.60 | 0.003 | 1M / 384k |
@@ -60,102 +62,104 @@ vérifie par `opencode models | grep opencode-go/auto`.
 | `strong` | kimi-k3.1-pro | `high` | 2 → 10 | 0.20 | 1M / 1M |
 | `max` | gemini-4-argon | `high` | 4 → 20 | 0.20 | 1M / 65k |
 
-`quick` et `light` sont au même prix mais spécialisés : glm pour le multimodal et
-les sorties longues, deepseek pour le texte courant à cache 10× moins cher.
-`standard` (mimo) casse la falaise 0.15 → 1.50 entre deepseek et qwen. `max` n'est
-pas un sur-ensemble : gemini sort au plus 65k tokens, kimi 1M.
+`quick` and `light` cost the same but are specialised: glm for multimodal input
+and long outputs, deepseek for everyday text with a 10× cheaper cache.
+`standard` (mimo) breaks the 0.15 → 1.50 cliff between deepseek and qwen. `max`
+is not a superset: gemini outputs at most 65k tokens, kimi 1M.
 
-La table est validée contre le catalogue réel au chargement : un palier dont le
-modèle ou le variant n'existe pas est écarté avec un avertissement (table par
-défaut) ou fait échouer le chargement (table explicite). Moins de 2 paliers
-utilisables = plugin inactif.
+The table is validated against the live catalogue at load time: a tier whose
+model or variant does not exist is dropped with a warning (default table) or
+fails the load (explicit table). Fewer than 2 usable tiers means the plugin stays
+inactive.
 
 ## Options
 
-| option | défaut | rôle |
+| option | default | purpose |
 | --- | --- | --- |
-| `providers` | `["opencode-go"]` | Providers où l'alias `auto` est ajouté et les hooks posés. |
-| `mode` | `"auto"` | `auto`, `shadow` (journalise sans appliquer), `off`. |
-| `tiers` | table ci-dessus | `[{ name, model, variant, usd? }]`, `variant: null` seulement si le modèle n'expose aucun effort ; `usd` (`input`, `output`, `cacheRead`, `cacheWrite`) remplace un prix absent du catalogue. |
-| `classifier.model` | `"opencode-go/jev-1.14"` | Modèle de décision (repli `opencode-go/jev-1.13`). |
-| `classifier.timeoutMs` | `900` | Budget total du classifieur. |
-| `classifier.minPromptChars` | `12` | En dessous, aucun routage. |
-| `classifier.confidenceThreshold` | `0.34` | En dessous, le palier courant est conservé. |
-| `kindMinimumTier` | `plan/review → pro`, `debug/implement → standard` | Plancher par nature de tâche. |
-| `budget.dailyUsd` / `monthlyUsd` | — | Plafonds machine (tous projets, toutes sessions). |
-| `budget.softRatio` / `hardRatio` | `0.7` / `0.9` | Au-delà du soft, on ne monte plus ; au-delà du hard, plancher au palier le moins cher. |
-| `cache.minTokens` | `20000` | En dessous, on ignore la garde de cache. |
-| `cache.minTierDelta` | `1` | Écart minimal pour accepter un changement malgré un cache chaud. |
-| `cache.maxPenaltyUsd` | `0.05` | Économie minimale exigée pour changer malgré un cache chaud. |
-| `downgradeDelta` | `1` | Descente minimale acceptée, et seulement au tour utilisateur suivant. |
-| `fallbackTier` | `"quick"` | Palier servi tant qu'aucune décision n'a été prise. |
-| `decisionsLogPath` | `~/.local/share/opencode/tier-router/decisions.jsonl` | Journal des décisions (métadonnées seules). |
-| `ledgerPath` | `~/.local/share/opencode/tier-router/spend.jsonl` | Journal de dépense. |
+| `providers` | `["opencode-go"]` | Providers where the `auto` alias is added and the hooks are installed. |
+| `mode` | `"auto"` | `auto`, `shadow` (log without applying), `off`. |
+| `tiers` | the table above | `[{ name, model, variant, usd? }]`; `variant: null` only when the model exposes no effort control; `usd` (`input`, `output`, `cacheRead`, `cacheWrite`) replaces a price missing from the catalogue. |
+| `classifier.model` | `"opencode-go/jev-1.14"` | Decision model (falls back to `opencode-go/jev-1.13`). |
+| `classifier.timeoutMs` | `900` | Total classifier budget. |
+| `classifier.minPromptChars` | `12` | Below this, no routing. |
+| `classifier.confidenceThreshold` | `0.34` | Below this, the current tier is kept. |
+| `kindMinimumTier` | `plan/review → pro`, `debug/implement → standard` | Floor per task kind. |
+| `budget.dailyUsd` / `monthlyUsd` | — | Machine-wide caps (every project, every session). |
+| `budget.softRatio` / `hardRatio` | `0.7` / `0.9` | Past soft, upgrades stop; past hard, the cheapest tier is forced. |
+| `cache.minTokens` | `20000` | Below this, the cache guard is ignored. |
+| `cache.minTierDelta` | `1` | Minimum tier gap before a change is accepted with a warm cache. |
+| `cache.maxPenaltyUsd` | `0.05` | Minimum saving required to change with a warm cache. |
+| `downgradeDelta` | `1` | Minimum accepted drop, and only on the next user turn. |
+| `fallbackTier` | `"quick"` | Tier served until a decision has been taken. |
+| `decisionsLogPath` | `~/.local/share/opencode/tier-router/decisions.jsonl` | Decision log (metadata only). |
+| `ledgerPath` | `~/.local/share/opencode/tier-router/spend.jsonl` | Spend ledger. |
 
-## Décision
+## Decision
 
-1. Raccourcis sans appel Jev : prompt < `minPromptChars`, commande slash, acquittement.
-2. Jev note la demande sur quatre axes (nature de tâche, complexité, besoin de
-   raisonnement profond, palier mérité) et renvoie une confiance.
-3. Composition : plancher `kindMinimumTier`, puis garde de capacité (contexte et
-   sortie max du modèle), puis budget, puis stickiness, puis cache.
-4. Montée immédiate ; descente seulement au tour utilisateur suivant, d'au moins
-   `downgradeDelta` paliers.
-5. `compaction`, `title` et `generate` partent toujours au palier le moins cher.
+1. Shortcuts without a Jev call: prompt shorter than `minPromptChars`, slash
+   command, acknowledgement.
+2. Jev grades the request on four axes (task kind, complexity, deep-reasoning
+   need, deserved tier) and returns a confidence.
+3. Composition: `kindMinimumTier` floor, then the capacity guard (context and
+   max output of the model), then budget, then stickiness, then cache.
+4. Upgrades apply immediately; downgrades only on the next user turn, and only
+   by at least `downgradeDelta` tiers.
+5. `compaction`, `title` and `generate` always go to the cheapest tier.
 
-## Journal
+## Log
 
-Une ligne JSON par décision, sans contenu de prompt ni sortie d'outil :
+One JSON line per decision, with no prompt content and no tool output:
 
 ```json
 {"at":"2026-11-29T13:24:31.703Z","sessionID":"ses_…","kind":"primary","source":"jev","tier":"pro","model":"qwen4-max","variant":"high","spendTodayUsd":0.0123,"confidence":0.41,"classifier":"jev"}
 ```
 
-`source` vaut `jev`, `jev-held`, `sticky`, `tiny`, `cheap`, `capacity`, `budget`,
-`cache`, `forced` ou `fallback`.
+`source` is one of `jev`, `jev-held`, `heuristic`, `sticky`, `tiny`, `cheap`,
+`capacity`, `budget`, `cache`, `forced`, `fallback`.
 
-## Mesure du cache
+## Cache measurement
 
-Trois requêtes sur une session chaude, `glm-5.3-flash`, via `opencode run` :
+Three requests in a warm session on `glm-5.3-flash`, through `opencode run`:
 
-| requête | modèle#variant | input | cache read |
+| request | model#variant | input | cache read |
 | --- | --- | --- | --- |
 | 1 | glm-5.3-flash#low | 2011 | 12912 |
 | 2 | glm-5.3-flash#low | 326 | 14912 |
 | 3 | glm-5.3-flash#max | 14663 | 768 |
 
-Conclusion : **le changement de variant invalide le cache** sur opencode-go. La
-garde de cache s'applique donc à tout changement de palier, variant compris.
+Conclusion: **changing the variant invalidates the cache** on opencode-go. The
+cache guard therefore applies to every tier change, variants included.
 
-## Coût
+## Cost
 
-OpenCode Go rapporte `cost: 0` pour ses modèles (abonnement, pas de facturation à
-la requête). Le plugin estime donc le coût de chaque pas :
+OpenCode Go reports `cost: 0` for its models (subscription, no per-request
+billing). The plugin therefore estimates the cost of each step:
 
-- modèle du pas lu sur `session.step.started`, donc **toutes** les sessions
-  comptent, y compris celles qui n'utilisent pas `auto` ;
-- tokens `input`, `output`, `reasoning`, `cache.read`, `cache.write` × prix
-  models.dev du modèle servi, le raisonnement étant facturé au prix de sortie ;
-- le coût rapporté par OpenCode n'est utilisé que s'il est non nul.
+- the step's model is read from `session.step.started`, so **every** session
+  counts, including those that do not use `auto`;
+- `input`, `output`, `reasoning`, `cache.read` and `cache.write` tokens are
+  multiplied by the models.dev price of the served model, with reasoning billed
+  at the output price;
+- the cost reported by OpenCode is only used when it is non-zero.
 
-Pour l'estimation du prochain appel (garde budgétaire), la part déjà en cache est
-facturée au prix `cacheRead`, pas au prix d'entrée : une session chaude de 660k
-tokens ne coûte pas 2,64 $ mais quelques centimes, et le routeur ne descend donc
-pas de palier sans raison.
+For the next-call estimate behind the budget guard, the already-cached share is
+billed at the `cacheRead` rate instead of the input rate: a warm 660k-token
+session does not cost $2.64 but a few cents, so the router does not drop a tier
+for no reason.
 
-Conséquence : le budget reste une **estimation**, pas une facture.
+As a result the budget remains an **estimate**, not an invoice.
 
-## Limites connues
+## Known limitations
 
-- `experimental.model.resolve` et `experimental.generate.decisions` sont marqués
-  expérimentaux : une évolution d'OpenCode peut les casser. Le plugin journalise
-  l'erreur et laisse la requête partir sur le palier courant.
-- L'alias `auto` est ré-ajouté à chaque rechargement des transforms ; un refresh
-  du catalogue géré peut le faire disparaître quelques secondes.
-- Un appel Jev par étape (jusqu'à 4 par tour). Pas encore de cache par tour.
-- Le journal de dépense est append-only : il n'est jamais purgé.
+- `experimental.model.resolve` and `experimental.generate.decisions` are marked
+  experimental: an OpenCode change can break them. The plugin logs the error and
+  lets the request go out on the current tier.
+- The `auto` alias is re-added on every transform reload; a refresh of the
+  managed catalogue can make it disappear for a few seconds.
+- One Jev call per step (up to 4 per turn). No per-turn cache yet.
+- The spend ledger is append-only and never pruned.
 
-## Développement
+## Development
 
 ```bash
 bun install
