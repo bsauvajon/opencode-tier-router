@@ -105,3 +105,13 @@ test("probeClassifier rapporte la latence quand Jev répond", async () => {
   const out = await handlers.probeClassifier({});
   expect(out).toMatchObject({ ok: true, latencyMs: 42 });
 });
+
+test("resetConfig réécrit les défauts et applique", async () => {
+  const { handlers, store, path } = await setup();
+  await handlers.saveConfig({ config: { ...JSON.parse(JSON.stringify(store.current())), mode: "off" } });
+  expect(store.current().mode).toBe("off");
+  const out = await handlers.resetConfig({});
+  expect(out.ok).toBe(true);
+  expect(store.current().mode).toBe("auto");
+  expect(JSON.parse(readFileSync(path, "utf8")).version).toBe(1);
+});

@@ -1,4 +1,4 @@
-import { loadConfigFile, writeConfigFile, type ConfigStore } from "./configstore";
+import { defaultsJson, loadConfigFile, writeConfigFile, type ConfigStore } from "./configstore";
 import { parseConfigObject } from "./config";
 import type { Router } from "./router";
 import type { SpendLedger } from "./spend";
@@ -64,6 +64,15 @@ export function createHandlers(deps: HandlerDeps) {
       if (!written.ok) return written;
 
       deps.store.replace(next);
+      deps.emit(now());
+      return { ok: true, errors: [] };
+    },
+
+    async resetConfig(_input: Record<string, never>) {
+      const document = defaultsJson();
+      const written = await writeConfigFile(deps.path, document);
+      if (!written.ok) return written;
+      deps.store.replace(parseConfigObject(document));
       deps.emit(now());
       return { ok: true, errors: [] };
     },

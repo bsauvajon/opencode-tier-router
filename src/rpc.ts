@@ -53,6 +53,18 @@ export const TierRouterRpc = Rpc.define({
         additionalProperties: false,
       },
     },
+    resetConfig: {
+      input: empty,
+      output: {
+        type: "object",
+        properties: {
+          ok: { type: "boolean" },
+          errors: { type: "array", items: { type: "string" } },
+        },
+        required: ["ok", "errors"],
+        additionalProperties: false,
+      },
+    },
     probeClassifier: {
       input: empty,
       output: {

@@ -186,6 +186,14 @@ export default Plugin.define({
         }
         return result as never;
       }) as never,
+      resetConfig: (async (input: unknown) => {
+        const result = await handlers.resetConfig(input as never);
+        if (result.ok) {
+          refreshTiers();
+          await registration.events.emit("changed", { at: Date.now() });
+        }
+        return result as never;
+      }) as never,
       status: (input) => handlers.status(input as never) as never,
       probeClassifier: (input) => handlers.probeClassifier(input as never) as never,
     });
