@@ -27,6 +27,28 @@ every request in an `auto` session, on Jev's advice.
   API lookup.
 - No replacement for `/model`: only sessions on `opencode-go/auto` are routed.
 
+## Quality cascade (experimental)
+
+For `auto` sessions, an optional second pass judges the **actual draft** with
+Jev and replays the request against a stronger tier only when the draft fails.
+The gate is a `sufficient` predicate thresholded on `probability` (0.5 by
+default), costs nothing on the Go plan, and applies only to final-text steps
+(no tool calls). Every failure path is fail-open: the draft is served unchanged.
+Start with `shadow` to measure without escalating:
+
+```jsonc
+"cascade": {
+  "mode": "off",            // off | shadow | auto
+  "targetTier": "pro",      // must exist in tiers
+  "gateThreshold": 0.5,
+  "gateTimeoutMs": 1500,
+  "fetchTimeoutMs": 30000
+}
+```
+
+See `docs/faisabilite-cascade.md` and the design spec under
+`docs/superpowers/specs/` for the measured accuracy and limits.
+
 ## Installation
 
 The code lives in this repository and is linked from the OpenCode config:

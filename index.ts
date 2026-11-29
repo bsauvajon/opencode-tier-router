@@ -2,6 +2,7 @@ import { Model, Plugin, Tool } from "@opencode/plugin/effect";
 import { Effect, Queue, Schema, Stream, type JsonSchema } from "effect";
 import { ALIAS_ID, ALIAS_NAME } from "./src/alias";
 import { checkTiers } from "./src/catalog";
+import { createCascade } from "./src/cascade";
 import { createConfirmation } from "./src/confirmation";
 import { CONFIG_PATH, openConfigStore } from "./src/configstore";
 import { createControl } from "./src/control";
@@ -16,6 +17,14 @@ import { openLedger } from "./src/spend";
 import type { RouterConfig, RoutingEvent, TierInfo } from "./src/types";
 
 const MAX_TURN_CHARS = 2_000;
+
+const fullTextOf = (message: Record<string, unknown>): string => {
+  if (typeof message.text === "string") return message.text;
+  const content: unknown[] = Array.isArray(message.content) ? message.content : [];
+  return content
+    .flatMap((part) => typeof part === "object" && part !== null && "type" in part && part.type === "text" && "text" in part && typeof part.text === "string" ? [part.text] : [])
+    .join("\n");
+};
 
 const textOf = (message: Record<string, unknown>): string => {
   if (typeof message.text === "string") return message.text.slice(0, MAX_TURN_CHARS);
@@ -107,6 +116,7 @@ export default Plugin.define({
     const ledger = yield* attempt(() => openLedger(store.current().ledgerPath));
     const lastStep = new Map<string, { input: number; output: number; cacheRead: number; cacheWrite: number }>();
     const stepModels = new Map<string, string>();
+    const autoSessions = new Set<string>();
 
     const confirmation = createConfirmation({ location: ctx.location.directory, version: ctx.app.version, instanceID });
     yield* Effect.addFinalizer(() => attempt(() => confirmation.dispose()).pipe(Effect.ignore));
@@ -173,6 +183,31 @@ export default Plugin.define({
           cachedTokens: last?.cacheRead ?? 0,
           outputTokens: last?.output ?? 0,
         };
+      },
+    });
+
+    const cascade = createCascade({
+      config: () => store.current(),
+      tiers: () => currentTiers,
+      ledger,
+      log,
+      decisions: async (request) => {
+        const apiRequest = { ...request, model: Schema.decodeUnknownSync(Model.Ref)(request.model) } as Parameters<typeof ctx.experimental.generate.decisions>[0];
+        const result = await Effect.runPromise(ctx.experimental.generate.decisions(apiRequest));
+        return { ...result, answers: result.answers.map((answer) => answer.type === "choice" || answer.type === "score" ? { ...answer, probabilities: [...answer.probabilities] } : answer) } as never;
+      },
+      now: () => Date.now(),
+      isAutoSession: (sessionID) => autoSessions.has(sessionID),
+      lastUserPrompt: async (sessionID) => {
+        try {
+          const result = await Effect.runPromise(ctx.session.context({ sessionID: sessionID as Parameters<typeof ctx.session.context>[0]["sessionID"] }));
+          const messages: unknown[] = Array.isArray(result) ? result : typeof result === "object" && result !== null && "messages" in result && Array.isArray(result.messages) ? result.messages : [];
+          const last = [...messages].reverse().find((message) => typeof message === "object" && message !== null && "type" in message && message.type === "user");
+          if (!last || typeof last !== "object") return "";
+          return fullTextOf(last as Record<string, unknown>);
+        } catch {
+          return "";
+        }
       },
     });
 
@@ -272,7 +307,21 @@ export default Plugin.define({
         for (const providerID of providers) {
           yield* ctx.session.hook(
             "experimental.model.resolve",
-            (event) => attempt((signal) => router.onModelResolve(event, { signal })).pipe(Effect.orDie),
+            (event) => {
+              // Only the primary kind decides the marker: title/compaction
+              // resolves (decision models like gpt-6-luna) must not clear it.
+              if (event.kind === "primary") {
+                if (event.model.id === store.current().aliasID) autoSessions.add(event.sessionID);
+                else autoSessions.delete(event.sessionID);
+                if (autoSessions.size > 512) autoSessions.clear();
+              }
+              return attempt((signal) => router.onModelResolve(event, { signal })).pipe(Effect.orDie);
+            },
+            { providerID },
+          );
+          yield* ctx.session.hook(
+            "http.response",
+            (event) => attempt(() => cascade.onHttpResponse(event as never)).pipe(Effect.orDie),
             { providerID },
           );
         }
@@ -290,25 +339,30 @@ export default Plugin.define({
             return;
           }
           if (typeof data.assistantMessageID === "string") {
-            const reported = typeof data.cost === "number" ? data.cost : 0;
-            const status = router.status(data.sessionID);
-            const served = stepModels.get(data.assistantMessageID) ?? (status?.unavailable ? undefined : status?.tier.model);
             if (stepModels.size > 512) stepModels.clear();
-            const price = served ? prices.get(served)?.price : undefined;
-            const estimate = price
-              ? estimateStepCost(
-                  {
-                    input: data.tokens?.input,
-                    output: data.tokens?.output,
-                    reasoning: data.tokens?.reasoning,
-                    cacheRead: data.tokens?.cache?.read ?? data.tokens?.cacheRead,
-                    cacheWrite: data.tokens?.cache?.write ?? data.tokens?.cacheWrite,
-                  },
-                  price,
-                )
-              : 0;
-            const costUsd = reported > 0 ? reported : estimate;
-            if (costUsd > 0) ledger.record({ id: data.assistantMessageID, at: Date.now(), costUsd });
+            // On escalation the cascade recorded the corrected strong cost and
+            // the hidden draft pass itself; the native record prices the step
+            // at the announced (draft) model, so it must be skipped.
+            if (!cascade.takeEscalated(data.sessionID)) {
+              const reported = typeof data.cost === "number" ? data.cost : 0;
+              const status = router.status(data.sessionID);
+              const served = stepModels.get(data.assistantMessageID) ?? (status?.unavailable ? undefined : status?.tier.model);
+              const price = served ? prices.get(served)?.price : undefined;
+              const estimate = price
+                ? estimateStepCost(
+                    {
+                      input: data.tokens?.input,
+                      output: data.tokens?.output,
+                      reasoning: data.tokens?.reasoning,
+                      cacheRead: data.tokens?.cache?.read ?? data.tokens?.cacheRead,
+                      cacheWrite: data.tokens?.cache?.write ?? data.tokens?.cacheWrite,
+                    },
+                    price,
+                  )
+                : 0;
+              const costUsd = reported > 0 ? reported : estimate;
+              if (costUsd > 0) ledger.record({ id: data.assistantMessageID, at: Date.now(), costUsd });
+            }
           }
           if (typeof data.sessionID === "string") {
             const tokens = data.tokens ?? {};
