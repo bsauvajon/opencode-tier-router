@@ -267,6 +267,7 @@ export function createCascade(deps: CascadeDeps): Cascade {
     const base = {
       at: new Date(deps.now()).toISOString(),
       source: verdict === null ? "cascade-gate-error" : "cascade",
+      sessionID: event.sessionID,
       draftTier: draft.tier.name,
       draftModel: draft.tier.model,
       gateProbability: verdict?.probability ?? null,

@@ -190,6 +190,7 @@ test("mode shadow : gate journalisée, draft servi intact", async () => {
   expect(f.gateCalls).toBe(1);
   expect(f.fetchCalls).toBe(0);
   expect(f.logs[0].source).toBe("cascade");
+  expect(f.logs[0].sessionID).toBe("session-1");
   expect(f.logs[0].wouldEscalate).toBe(true);
   expect(f.logs[0].accepted).toBe(false);
   expect(await event.response.text()).toContain("une réponse complète");
