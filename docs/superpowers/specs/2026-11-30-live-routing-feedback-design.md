@@ -2,13 +2,14 @@
 
 Date : 2026-11-30
 
-Statut : conception validée en conversation ; document à relire
+Statut : révision de conception en attente de relecture utilisateur
 
 ## Objectif
 
 Rendre visibles le modèle et le palier choisis, ainsi que leurs changements,
-pendant l'utilisation d'OpenCode Desktop, web et terminal. Permettre en option
-de confirmer les changements, sans modifier OpenCode ni ajouter de panneau.
+dans OpenCode Desktop et terminal. Permettre en option de confirmer les
+changements, sans modifier OpenCode ni ajouter de panneau. Le web autonome ne
+reçoit pas de notification informative du routeur.
 Le routeur continue de sélectionner un modèle et une variante dans le même
 fournisseur ; il ne relance pas automatiquement une réponse jugée insuffisante.
 
@@ -46,22 +47,19 @@ et aux changements. La GUI Desktop et l'extension TUI sont deux points d'entrée
 distincts, consommant des événements RPC du plugin serveur. Pas de nouveau
 panneau ni d'appel au modèle pour produire ces informations.
 
-L'app web autonome ne charge pas les extensions GUI : elle reçoit donc un
-résumé conversationnel **après la fin du traitement**, regroupant les choix et
-changements du tour, leurs refus éventuels et les erreurs de confirmation. Ce
-message apparaît aussi dans l'historique Desktop et terminal ; il est clairement
-identifié comme information du routeur, pas comme demande de l'utilisateur.
-Le publier hors du hook de résolution, après attente de session inactive, sans
-relancer l'agent. Suivre la technique du plugin quota : message persistant avec
-métadonnées distinctives, `resume: false` et filtrage pour les différents
-contextes de génération, compaction et titre. Exclure aussi ce message de la
-lecture des tours par le classifieur et du comptage des tours du routeur.
+Le web autonome ne charge pas les extensions GUI ; en mode information, il ne
+reçoit donc ni toast ni résumé conversationnel. En mode confirmation, le
+formulaire natif de changement reste affiché par les clients OpenCode qui
+prennent en charge les formulaires, y compris le web ; cela ne constitue pas un
+flux d'information sur les décisions qui ne changent pas le palier.
 
-Ce mécanisme dépend du comportement de la version d'OpenCode, et le message
-reste visible pour d'autres plugins. Les tests doivent vérifier notamment une
-nouvelle demande utilisateur concurrente et l'absence de relance ou de
-contamination du contexte modèle. Si cette sécurité ne peut pas être démontrée,
-ne pas injecter silencieusement le message : signaler le blocage avant livraison.
+Décision de sécurité : ne pas injecter de résumé dans la conversation. Une
+analyse statique du chemin OpenCode 2.4.2 indique qu'un `session.prompt` avec
+`delivery: "steer"` peut être admis dans l'inbox après `session.wait`, puis
+entraîner une étape modèle lorsque la réponse en cours se termine. La
+reproduction runtime n'a pas été exécutée ; la possibilité de livraison sûre
+n'est donc pas établie. Tout autre mécanisme de notification web est hors de
+cette conception et nécessitera une nouvelle étude approuvée.
 
 ## Confirmation
 
@@ -130,20 +128,23 @@ questions et décisions contradictoires ; les sessions restent indépendantes.
   arrêt, rechargement, erreur réseau, autre serveur, plusieurs sessions et
   absence de mutation tardive. Tester le nettoyage ciblé et documenter son
   caractère best effort.
-- Tests des notifications et résumés : bon destinataire, regroupement par tour,
-  pas de doublon inutile, absence du résumé dans tous les contextes modèle et
-  dans le classifieur, pas de nouveau tour ni de perturbation lors d'une demande
-  concurrente. Tester les paquets GUI et TUI et leurs exports.
-- Vérification interactive avec Desktop, web et terminal sur OpenCode 2.4.2 :
-  affichage, réponse au formulaire, délai et arrêt. Ne pas présenter ces essais
-  comme effectués s'ils sont impossibles dans l'environnement de développement.
+- Tests des notifications : bon destinataire par session, contenu du toast,
+  absence de doublon pour un palier inchangé, fermeture/désabonnement et
+  reconnexion. Vérifier les exports GUI et TUI et l'absence de publication de
+  message conversationnel.
+- Vérification interactive avec Desktop et terminal sur OpenCode 2.4.2 : toasts,
+  réponse au formulaire, délai et arrêt. Vérifier également dans le web que le
+  formulaire natif de confirmation fonctionne, et qu'en mode information aucun
+  toast ou résumé n'est publié. Ne pas présenter ces essais comme effectués s'ils
+  sont impossibles dans l'environnement de développement.
 - Mettre à jour `README.md` et `README.fr.md`, reconstruire le bundle GUI suivi
-  par le dépôt, et documenter les limites : résumé différé, formulaire
-  indépendant de l'auto-approbation, service partagé, course au délai, risque
-  de dépassement du budget et dépendance aux API expérimentales.
+  par le dépôt, et documenter les limites : absence de feedback informatif web,
+  formulaire indépendant de l'auto-approbation, service partagé, course au délai,
+  risque de dépassement du budget et dépendance aux API expérimentales.
 
 ## Hors périmètre
 
-Modification d'OpenCode, panneau web additionnel, confirmation de permission
-native, réglage d'un délai personnalisable, routage multi-fournisseurs,
-réessai automatique et récupération de secrets par des moyens non documentés.
+Résumé/message conversationnel, toast web, panneau web additionnel, modification
+d'OpenCode, confirmation de permission native, réglage d'un délai
+personnalisable, routage multi-fournisseurs, réessai automatique et récupération
+de secrets par des moyens non documentés.
