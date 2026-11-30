@@ -2,7 +2,7 @@
 
 Date : 2026-11-30
 
-Statut : révision de conception en attente de relecture utilisateur
+Statut : approuvée le 2026-11-30
 
 ## Objectif
 
