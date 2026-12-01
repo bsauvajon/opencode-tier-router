@@ -216,14 +216,20 @@ test("failed pending recovery checkpoint leaves transition and blocks resolve", 
   expect(await h.stateStore.load("checkpoint")).toEqual(initial);
 });
 
-test("removing durable identity blocks even after a legacy transient choice", async () => {
+test("removing the newly checkpointed identity blocks without substituting another tier", async () => {
   const h = fixture();
   await h.stateStore.save("removed-durable", stored(pro));
   h.deps.readTurns = async () => [{ role: "user", text: "please implement this longer change" }];
   h.deps.askJev = async () => ({ index: 4, kind: "debug", confidence: 0.9, costUsd: 0 });
   const router = createRouter(h.deps);
-  await router.onModelResolve(event("removed-durable"));
-  h.config.tiers = h.config.tiers.filter((tier) => tier.name !== "pro");
+  const first = event("removed-durable");
+  await router.onModelResolve(first);
+  const selected = (await h.stateStore.load("removed-durable"))?.applied;
+  expect(selected).toEqual({ name: "strong", providerID: "opencode-go", model: "kimi-k3.1-pro", variant: "high" });
+  expect(first.model).toEqual({ providerID: "opencode-go", id: "kimi-k3.1-pro", variant: "high" });
+  expect(h.config.providers).toContain(selected!.providerID);
+  expect(h.config.tiers.some((tier) => tier.name === selected!.name && tier.model === selected!.model && tier.variant === selected!.variant)).toBe(true);
+  h.config.tiers = h.config.tiers.filter((tier) => !(tier.name === selected!.name && tier.model === selected!.model && tier.variant === selected!.variant));
   const request = event("removed-durable");
   await router.onModelResolve(request);
   expect(request.model.id).toBe("auto");
