@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { Mode, RouterConfig, TaskKind, Tier } from "./types";
+import type { FeedbackMode, Mode, RouterConfig, TaskKind, Tier } from "./types";
 
 export const DEFAULT_TIERS: Tier[] = [
   { name: "quick", model: "glm-5.3-flash", variant: "low" },
@@ -79,6 +79,8 @@ export function parseConfigObject(options: unknown): RouterConfig {
     : ["opencode-go"];
   const mode = raw.mode ?? "auto";
   if (mode !== "auto" && mode !== "shadow" && mode !== "off") fail("mode", '"auto", "shadow" or "off"');
+  const feedback = raw.feedback === undefined ? "information" : raw.feedback;
+  if (feedback !== "information" && feedback !== "confirmation") fail("feedback", '"information" or "confirmation"');
   const kindMinimumTier = isObject(raw.kindMinimumTier)
     ? (raw.kindMinimumTier as Partial<Record<TaskKind, string>>)
     : DEFAULT_KIND_MINIMUM;
@@ -89,6 +91,7 @@ export function parseConfigObject(options: unknown): RouterConfig {
       aliasID: "auto",
       sourceModelID: "glm-5.3-flash",
       mode: mode as Mode,
+      feedback: feedback as FeedbackMode,
       tiers: parseTiers(raw.tiers) ?? DEFAULT_TIERS.map((tier) => ({ ...tier })),
       classifier: {
         model: typeof classifier.model === "string" ? classifier.model : "opencode-go/jev-1.14",

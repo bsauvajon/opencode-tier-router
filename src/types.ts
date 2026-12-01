@@ -16,12 +16,14 @@ export interface Tier {
 }
 
 export type Mode = "auto" | "shadow" | "off";
+export type FeedbackMode = "information" | "confirmation";
 
 export interface RouterConfig {
   providers: string[];
   aliasID: string;
   sourceModelID: string;
   mode: Mode;
+  feedback: FeedbackMode;
   tiers: Tier[];
   classifier: {
     model: string;

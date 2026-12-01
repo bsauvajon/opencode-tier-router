@@ -1,6 +1,7 @@
 import { Show } from "solid-js";
 import type { Ui } from "@opencode/plugin/gui";
 import type { Api } from "./api";
+import type { FeedbackMode } from "../types";
 
 const numberFrom = (text: string): number | undefined => {
   const trimmed = text.trim();
@@ -25,6 +26,17 @@ export function ModeBudget(props: { api: Api; ui: Ui; t: (key: string) => string
               { value: "off", label: props.t("mode.off") },
             ]}
             onChange={(value) => props.api.patch({ mode: value as "auto" | "shadow" | "off" })}
+          />
+        </props.ui.SettingsRow>
+        <props.ui.SettingsRow id="feedback" title={props.t("feedback.title")}>
+          <props.ui.Select
+            label={props.t("feedback.title")}
+            value={config()?.feedback ?? "information"}
+            options={[
+              { value: "information", label: props.t("feedback.information") },
+              { value: "confirmation", label: props.t("feedback.confirmation") },
+            ]}
+            onChange={(value) => props.api.patch({ feedback: value as FeedbackMode })}
           />
         </props.ui.SettingsRow>
       </props.ui.SettingsSection>

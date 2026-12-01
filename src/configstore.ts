@@ -21,6 +21,7 @@ export function defaultsJson(): Record<string, unknown> {
     version: 1,
     providers: ["opencode-go"],
     mode: "auto",
+    feedback: "information",
     tiers: DEFAULT_TIERS.map((tier) => ({ ...tier })),
     classifier: {
       model: "opencode-go/jev-1.14",
@@ -42,6 +43,7 @@ export function documentOf(config: RouterConfig): Record<string, unknown> {
     version: 1,
     providers: config.providers,
     mode: config.mode,
+    feedback: config.feedback,
     tiers: config.tiers.map((tier) => ({ ...tier })),
     classifier: { ...config.classifier },
     kindMinimumTier: { ...config.kindMinimumTier },
@@ -60,6 +62,7 @@ export function documentOf(config: RouterConfig): Record<string, unknown> {
 const CONFIG_KEYS = [
   "providers",
   "mode",
+  "feedback",
   "tiers",
   "classifier",
   "kindMinimumTier",

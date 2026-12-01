@@ -51,6 +51,20 @@ test("rejette un mode inconnu", () => {
   expect(() => parseConfig({ mode: "sometimes" })).toThrow(/mode/);
 });
 
+test("feedback utilise information par défaut et reste indépendant du mode", () => {
+  expect(parseConfigObject({}).feedback).toBe("information");
+  for (const mode of ["auto", "shadow", "off"]) {
+    expect(parseConfigObject({ mode, feedback: "confirmation" })).toMatchObject({ mode, feedback: "confirmation" });
+    expect(parseConfigObject({ mode, feedback: "information" })).toMatchObject({ mode, feedback: "information" });
+  }
+});
+
+test("rejette un feedback invalide", () => {
+  for (const feedback of ["invalid", null, false, 1]) {
+    expect(() => parseConfigObject({ feedback })).toThrow(/feedback/);
+  }
+});
+
 test("accepte une surcharge usd par palier", () => {
   const { config } = parseConfig({
     tiers: [

@@ -1,10 +1,45 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfigFile, writeConfigFile } from "../src/configstore";
+import { parseConfigObject } from "../src/config";
+import { defaultsJson, documentOf, loadConfigFile, writeConfigFile } from "../src/configstore";
 
 const dir = () => mkdtempSync(join(tmpdir(), "tr-store-"));
+
+test("les défauts et la sérialisation incluent feedback", () => {
+  expect(defaultsJson().feedback).toBe("information");
+  expect(documentOf(parseConfigObject({ feedback: "confirmation" })).feedback).toBe("confirmation");
+});
+
+test("lit un ancien fichier sans feedback sans le modifier", async () => {
+  const path = join(dir(), "config.json");
+  const original = JSON.stringify({ version: 1, mode: "shadow" });
+  writeFileSync(path, original);
+  const stored = await loadConfigFile(path, {});
+  expect(stored.source).toBe("file");
+  expect(stored.config).toMatchObject({ mode: "shadow", feedback: "information" });
+  expect(readFileSync(path, "utf8")).toBe(original);
+});
+
+test("migre les options contenant uniquement feedback", async () => {
+  const path = join(dir(), "config.json");
+  const stored = await loadConfigFile(path, { feedback: "confirmation" });
+  expect(stored.source).toBe("migrated");
+  expect(stored.config.feedback).toBe("confirmation");
+  expect(JSON.parse(readFileSync(path, "utf8")).feedback).toBe("confirmation");
+});
+
+test("sauvegarde et recharge feedback, puis refuse une valeur invalide sans écriture", async () => {
+  const path = join(dir(), "config.json");
+  await loadConfigFile(path, {});
+  expect((await writeConfigFile(path, { mode: "off", feedback: "confirmation" })).ok).toBe(true);
+  expect((await loadConfigFile(path, {})).config).toMatchObject({ mode: "off", feedback: "confirmation" });
+  const before = readFileSync(path, "utf8");
+  const bad = await writeConfigFile(path, { feedback: "invalid" });
+  expect(bad.ok).toBe(false);
+  expect(readFileSync(path, "utf8")).toBe(before);
+});
 
 test("crée le fichier aux défauts quand il est absent", async () => {
   const path = join(dir(), "config.json");
