@@ -73,15 +73,20 @@ test("pending recovery cancels its form and durably clears transition", async ()
   expect(request.model.id).toBe("qwen4-max");
 });
 
-test("applying recovery remains ambiguous and blocks resolution", async () => {
+for (const fails of [false, true]) test(`applying recovery cancels its form and remains blocked when cancellation ${fails ? "fails" : "succeeds"}`, async () => {
   const h = fixture();
   const state: StoredSession = { ...stored(), transition: { id: "t", from: quick, to: pro, phase: "applying", formID: "frm_old" } };
   await h.stateStore.save("ambiguous", state);
-  const request = event("ambiguous");
-  await createRouter(h.deps).onModelResolve(request);
-  expect(request.model.id).toBe("auto");
-  expect(await h.stateStore.load("ambiguous")).toEqual(state);
-  expect(h.cancelled).toEqual([]);
+  const cancel = h.deps.cancelForm;
+  h.deps.cancelForm = async (sessionID, formID) => { await cancel(sessionID, formID); if (fails) throw new Error("offline"); };
+  const router = createRouter(h.deps);
+  for (let i = 0; i < 2; i++) {
+    const request = event("ambiguous");
+    await router.onModelResolve(request);
+    expect(request.model.id).toBe("auto");
+    expect(await h.stateStore.load("ambiguous")).toEqual(state);
+  }
+  expect(h.cancelled).toEqual(["ambiguous:frm_old"]);
 });
 
 test("prompt turns persist across router instances", async () => {

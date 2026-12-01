@@ -81,10 +81,10 @@ export function createRouter(deps: RouterDeps): Router {
       if (!saved) {
         saved = { version: 2, applied: null, configRevision: snapshot.revision, turn: 0 };
       }
+      if (saved.transition?.formID) {
+        try { await deps.cancelForm(sessionID, saved.transition.formID); } catch { /* best effort */ }
+      }
       if (saved.transition?.phase === "pending") {
-        if (saved.transition.formID) {
-          try { await deps.cancelForm(sessionID, saved.transition.formID); } catch { /* best effort */ }
-        }
         signal?.throwIfAborted();
         const { transition: _transition, ...recovered } = saved;
         await deps.stateStore.save(sessionID, recovered, signal);
