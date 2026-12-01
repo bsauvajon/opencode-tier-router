@@ -78,7 +78,7 @@ bun run build && opencode reload
 ```
 
 `dist/gui-experimental.cjs` est committé car un plugin local symlinké n'a pas
-d'étape de build ; `bun test` échoue si le bundle est plus vieux que les sources.
+d'étape de build ; `bun test` compare son contenu à une reconstruction en mémoire.
 
 ## Paliers par défaut
 

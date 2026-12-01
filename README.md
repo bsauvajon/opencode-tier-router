@@ -76,7 +76,7 @@ bun run build && opencode reload
 ```
 
 `dist/gui-experimental.cjs` is committed because a symlinked local plugin has no
-build step of its own; `bun test` fails if it is older than the sources.
+build step of its own; `bun test` compares its content with a fresh in-memory build.
 
 ## Default tiers
 
