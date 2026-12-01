@@ -2,6 +2,7 @@ import type { Router, RouterStatus } from "./router";
 import type { RouterConfig } from "./types";
 
 export function formatStatus(status: RouterStatus): string {
+  if (status.unavailable) return `tier-router: selected tier unavailable in configuration: ${status.tier.name} (${status.tier.model}${status.tier.variant ? `#${status.tier.variant}` : ""})`;
   const parts = [
     `tier: ${status.tier.name} (${status.tier.model}${status.tier.variant ? `#${status.tier.variant}` : ""})`,
     `mode: ${status.mode}`,

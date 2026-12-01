@@ -29,6 +29,7 @@ export interface RouterDeps {
 export interface RouterStatus {
   index: number;
   tier: Tier;
+  unavailable?: true;
   wouldTier?: Tier;
   spend: Spend;
   mode: Mode;
@@ -56,6 +57,7 @@ export function createRouter(deps: RouterDeps): Router {
   const queues = new Map<string, Promise<void>>();
   const active = new Map<string, AbortController>();
   const blocked = new Set<string>();
+  const missingIdentities = new Set<string>();
   const now = deps.now ?? Date.now;
 
   const invalidate = (sessionID: string) => active.get(sessionID)?.abort();
@@ -211,7 +213,15 @@ export function createRouter(deps: RouterDeps): Router {
           const state = entry.runtime;
           if (!entry.identity || !entry.stored.applied || entry.stored.transition?.phase === "applying") return;
           state.index = indexOf(entry.identity, snapshot);
-          if (indexOf(entry.stored.applied, snapshot) < 0 || state.index < 0 || entry.identity.providerID !== event.model.providerID) return;
+          if (indexOf(entry.stored.applied, snapshot) < 0 || state.index < 0) {
+            if (!missingIdentities.has(sessionID)) {
+              missingIdentities.add(sessionID);
+              deps.log({ at: new Date(now()).toISOString(), sessionID, source: "identity_missing", tier: entry.stored.applied.name, providerID: entry.stored.applied.providerID, model: entry.stored.applied.model, variant: entry.stored.applied.variant });
+            }
+            return;
+          }
+          missingIdentities.delete(sessionID);
+          if (entry.identity.providerID !== event.model.providerID) return;
           capturedTurn = state.turn;
           capturedForce = state.forcedTier;
           candidateIndex = state.index;
@@ -406,7 +416,9 @@ export function createRouter(deps: RouterDeps): Router {
       const entry = states.get(sessionID);
       if (!entry || !entry.identity || !entry.stored.applied) return undefined;
       const snapshot = deps.snapshot();
-      if (indexOf(entry.stored.applied, snapshot) < 0) return undefined;
+      if (indexOf(entry.stored.applied, snapshot) < 0 || indexOf(entry.identity, snapshot) < 0) {
+        return { index: -1, tier: entry.stored.applied, unavailable: true, spend: deps.ledger.snapshot(now()), mode: snapshot.config.mode };
+      }
       const state = entry.runtime;
       const index = indexOf(entry.identity, snapshot);
       const info = snapshot.tiers[index];

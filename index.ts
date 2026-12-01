@@ -291,7 +291,8 @@ export default Plugin.define({
           }
           if (typeof data.assistantMessageID === "string") {
             const reported = typeof data.cost === "number" ? data.cost : 0;
-            const served = stepModels.get(data.assistantMessageID) ?? router.status(data.sessionID)?.tier.model;
+            const status = router.status(data.sessionID);
+            const served = stepModels.get(data.assistantMessageID) ?? (status?.unavailable ? undefined : status?.tier.model);
             if (stepModels.size > 512) stepModels.clear();
             const price = served ? prices.get(served)?.price : undefined;
             const estimate = price

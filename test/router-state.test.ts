@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRouter } from "../src/router";
+import { createControl } from "../src/control";
 import { createSessionStateStore } from "../src/session-state";
 import type { AppliedTier, StoredSession } from "../src/types";
 import { fakeDeps } from "./helpers";
@@ -54,13 +55,32 @@ test("reordered tiers preserve selected full identity", async () => {
 
 test("removed or changed selected identity blocks instead of substituting", async () => {
   const h = fixture();
-  await h.stateStore.save("missing", stored(pro));
+  const original = stored(pro);
+  await h.stateStore.save("missing", original);
+  const removed = h.config.tiers.find((tier) => tier.name === "pro")!;
   h.config.tiers = h.config.tiers.filter((tier) => tier.name !== "pro");
-  const request = event("missing");
+  const lines: Record<string, unknown>[] = [];
+  h.deps.log = (line) => { lines.push(line); };
   const router = createRouter(h.deps);
-  await router.onModelResolve(request);
-  expect(request.model.id).toBe("auto");
-  expect(router.status("missing")).toBeUndefined();
+  for (let i = 0; i < 2; i++) {
+    const request = event("missing");
+    await router.onModelResolve(request);
+    expect(request.model.id).toBe("auto");
+    expect(await h.stateStore.load("missing")).toEqual(original);
+  }
+  expect(lines.filter((line) => line.source === "identity_missing")).toEqual([expect.objectContaining({ sessionID: "missing", tier: "pro", model: "qwen4-max", variant: "high" })]);
+  const notices: string[] = [];
+  const control = createControl({ router, config: h.config, notify: async (_id, text) => { notices.push(text); } });
+  await control.command.execute({ sessionID: "missing", prompt: { text: "" } });
+  expect(notices[0]).toMatch(/unavailable|missing/i);
+  expect(notices[0]).toContain("qwen4-max");
+  expect(notices[0]).not.toContain("no routed request yet");
+  h.config.tiers.push(removed);
+  const restored = event("missing"); await router.onModelResolve(restored);
+  expect(restored.model.id).toBe("qwen4-max");
+  h.config.tiers = h.config.tiers.filter((tier) => tier.name !== "pro");
+  await router.onModelResolve(event("missing"));
+  expect(lines.filter((line) => line.source === "identity_missing")).toHaveLength(2);
 });
 
 test("pending recovery cancels its form and durably clears transition", async () => {
@@ -239,7 +259,7 @@ test("removing the newly checkpointed identity blocks without substituting anoth
   const request = event("removed-durable");
   await router.onModelResolve(request);
   expect(request.model.id).toBe("auto");
-  expect(router.status("removed-durable")).toBeUndefined();
+  expect(router.status("removed-durable")).toMatchObject({ unavailable: true, tier: { name: "strong" } });
 });
 
 test("first resolution initializes identity from actual second provider", async () => {
