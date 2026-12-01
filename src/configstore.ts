@@ -215,7 +215,7 @@ export async function openConfigStore(deps: { path: string; options: unknown }):
   let routingAllowed = stored.routingAllowed;
   let errors = [...stored.errors];
   let lastCheck = 0;
-  let lastMtime = mtimeOf(deps.path);
+  let lastMtime = stored.routingAllowed ? mtimeOf(deps.path) : undefined;
 
   const refresh = (force = false): void => {
     const now = Date.now();
@@ -223,11 +223,11 @@ export async function openConfigStore(deps: { path: string; options: unknown }):
     lastCheck = now;
     const mtime = mtimeOf(deps.path);
     if (mtime === undefined || (!force && mtime === lastMtime)) return;
-    lastMtime = mtime;
     try {
       const document = JSON.parse(readFileSync(deps.path, "utf8")) as unknown;
       if (typeof document !== "object" || document === null || Array.isArray(document)) throw new TypeError("config must be an object");
       config = parseConfigObject(document);
+      lastMtime = mtime;
       revision++;
       routingAllowed = true;
       errors = [];
