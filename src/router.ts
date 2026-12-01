@@ -15,7 +15,7 @@ export interface Turn {
 export interface RouterDeps {
   snapshot: () => RoutingSnapshot;
   stateStore: SessionStateStore;
-  confirm: (proposal: Proposal, context: { signal: AbortSignal; recordFormID(formID: string): Promise<void> }) => Promise<ConfirmResult>;
+  confirm: (proposal: Proposal, context: { signal: AbortSignal; isCurrent(): boolean; recordFormID(formID: string): Promise<void> }) => Promise<ConfirmResult>;
   cancelForm: (sessionID: string, formID: string) => Promise<void>;
   emit: (event: RoutingEvent) => void;
   ledger: SpendLedger;
@@ -187,6 +187,13 @@ export function createRouter(deps: RouterDeps): Router {
       let capturedFeedback: FeedbackMode = "information";
       let configFingerprint = "";
       const equal = (a: AppliedTier, b: AppliedTier) => a.name === b.name && a.providerID === b.providerID && a.model === b.model && a.variant === b.variant;
+      const isCurrent = () => {
+        if (signal.aborted || !snapshot || active.get(sessionID) !== controller) return false;
+        try {
+          const current = deps.snapshot();
+          return current.revision === snapshot.revision && current.routingAllowed && current.config.mode === capturedMode && current.config.feedback === capturedFeedback;
+        } catch { return false; }
+      };
       try {
         await serial(sessionID, async () => {
           signal.throwIfAborted();
@@ -201,8 +208,7 @@ export function createRouter(deps: RouterDeps): Router {
               : value)).digest("hex");
           const entry = await stateFor(sessionID, snapshot, signal);
           signal.throwIfAborted();
-          let current = deps.snapshot();
-          if (current.revision !== snapshot.revision || !current.routingAllowed || current.config.mode !== capturedMode || current.config.feedback !== capturedFeedback) { states.delete(sessionID); return; }
+          if (!isCurrent()) { states.delete(sessionID); return; }
           const applied = entry.stored.applied;
           if (applied && (indexOf(applied, snapshot) < 0 || (entry.identity && indexOf(entry.identity, snapshot) < 0))) {
             if (!missingIdentities.has(sessionID)) {
@@ -215,8 +221,7 @@ export function createRouter(deps: RouterDeps): Router {
           if (blocked.has(sessionID)) return;
           await clearPending(sessionID, entry, signal);
           signal.throwIfAborted();
-          current = deps.snapshot();
-          if (current.revision !== snapshot.revision || !current.routingAllowed || current.config.mode !== capturedMode || current.config.feedback !== capturedFeedback) { states.delete(sessionID); return; }
+          if (!isCurrent()) { states.delete(sessionID); return; }
           if (entry.stored.version === 2) {
             const tier = tiers.find(({ tier }) => tier.name === config.fallbackTier)?.tier ?? (snapshot.sourceFallback ? tiers[0]?.tier : undefined);
             if (!tier) throw new Error("Fallback tier unavailable");
@@ -225,8 +230,7 @@ export function createRouter(deps: RouterDeps): Router {
             await save(sessionID, saved, signal);
             if (signal.aborted) states.delete(sessionID);
             signal.throwIfAborted();
-            current = deps.snapshot();
-            if (current.revision !== snapshot.revision || !current.routingAllowed || current.config.mode !== capturedMode || current.config.feedback !== capturedFeedback) { states.delete(sessionID); return; }
+            if (!isCurrent()) { states.delete(sessionID); return; }
             entry.stored = saved;
             entry.identity = applied;
             initial = true;
@@ -242,8 +246,7 @@ export function createRouter(deps: RouterDeps): Router {
             const saved: StoredSession = { ...rest, ...(!staleRejections && rejections ? { rejections } : {}), ...(!staleRejection && lastRejected ? { lastRejected } : {}) };
             await save(sessionID, saved, signal);
             signal.throwIfAborted();
-            current = deps.snapshot();
-            if (current.revision !== snapshot.revision || !current.routingAllowed || current.config.mode !== capturedMode || current.config.feedback !== capturedFeedback) { states.delete(sessionID); return; }
+            if (!isCurrent()) { states.delete(sessionID); return; }
             entry.stored = saved;
           }
           state.index = indexOf(entry.identity, snapshot);
@@ -260,8 +263,7 @@ export function createRouter(deps: RouterDeps): Router {
             try {
               turns = await deps.readTurns(sessionID, signal);
               signal.throwIfAborted();
-              current = deps.snapshot();
-              if (current.revision !== snapshot.revision || !current.routingAllowed || current.config.mode !== capturedMode || current.config.feedback !== capturedFeedback) { states.delete(sessionID); return; }
+              if (!isCurrent()) { states.delete(sessionID); return; }
               const promptText = ([...turns].reverse().find((turn) => turn.role === "user")?.text ?? "").trim();
               const signals: Signals = {
                 promptText,
@@ -276,8 +278,7 @@ export function createRouter(deps: RouterDeps): Router {
                 const spend = deps.ledger.snapshot(now());
                 const jev = tiny ? null : await deps.askJev({ signals, turns: turns.map((turn) => turn.text), spendTodayUsd: spend.todayUsd }, signal);
                 signal.throwIfAborted();
-                current = deps.snapshot();
-                if (current.revision !== snapshot.revision || !current.routingAllowed || current.config.mode !== capturedMode || current.config.feedback !== capturedFeedback) { states.delete(sessionID); return; }
+                if (!isCurrent()) { states.delete(sessionID); return; }
                 const decision = jev ? { index: jev.index, kind: jev.kind as TaskKind, confidence: jev.confidence } : tiny ? null : classifyHeuristically(signals, tiers.length);
                 if (decision) { classifier = jev ? "jev" : "heuristic"; confidence = decision.confidence; }
                 if (jev?.costUsd) deps.ledger.record({ id: `classifier:${sessionID}:${now()}`, at: now(), costUsd: jev.costUsd });
@@ -287,14 +288,13 @@ export function createRouter(deps: RouterDeps): Router {
                 routed = true;
               }
             } catch (error) {
-              if (signal.aborted) throw error;
+              if (!isCurrent()) return;
               deps.log({ at: new Date(now()).toISOString(), sessionID, kind: event.kind, source: "error", phase: "error", outcome: "error", message: "routing input unavailable" });
               source = "fallback";
             }
           }
           signal.throwIfAborted();
-          current = deps.snapshot();
-          if (current.revision !== snapshot.revision || !current.routingAllowed || current.config.mode !== capturedMode || current.config.feedback !== capturedFeedback) { states.delete(sessionID); return; }
+          if (!isCurrent()) { states.delete(sessionID); return; }
           const target = tiers[candidateIndex]?.tier;
           if (!target) return;
           const to: AppliedTier = { name: target.name, providerID: event.model.providerID, model: target.model, variant: target.variant };
@@ -311,8 +311,7 @@ export function createRouter(deps: RouterDeps): Router {
               await save(sessionID, saved, signal);
               if (signal.aborted) states.delete(sessionID);
               signal.throwIfAborted();
-              current = deps.snapshot();
-              if (current.revision !== snapshot.revision || !current.routingAllowed || current.config.mode !== capturedMode || current.config.feedback !== capturedFeedback) { states.delete(sessionID); return; }
+              if (!isCurrent()) { states.delete(sessionID); return; }
               entry.stored = saved;
               state.lastRoutedTurn = state.turn;
             }
@@ -331,8 +330,7 @@ export function createRouter(deps: RouterDeps): Router {
           await save(sessionID, pending, signal);
           if (signal.aborted) states.delete(sessionID);
           signal.throwIfAborted();
-          current = deps.snapshot();
-          if (current.revision !== snapshot.revision || !current.routingAllowed || current.config.mode !== capturedMode || current.config.feedback !== capturedFeedback) { states.delete(sessionID); return; }
+          if (!isCurrent()) { states.delete(sessionID); return; }
           entry.stored = pending;
           deps.log({ at: new Date(now()).toISOString(), sessionID, kind: event.kind, source, phase: "proposal", proposalID: proposal.id, from, to, reason: source });
         });
@@ -341,15 +339,17 @@ export function createRouter(deps: RouterDeps): Router {
         const selected = proposal;
         const captured = snapshot;
         const result: ConfirmResult = (capturedFeedback as FeedbackMode) === "confirmation"
-          ? await deps.confirm(selected, { signal, recordFormID: async (formID) => {
+          ? await deps.confirm(selected, { signal, isCurrent, recordFormID: async (formID) => {
               await serial(sessionID, async () => {
                 signal.throwIfAborted();
+                if (!isCurrent()) { controller.abort(); return; }
                 const entry = states.get(sessionID);
                 if (!entry || entry.stored.version !== 1 || entry.stored.transition?.id !== selected.id || entry.stored.transition.phase !== "pending") throw new Error("Stale proposal");
                 const saved: StoredSession = { ...entry.stored, transition: { ...entry.stored.transition, formID } };
                 await save(sessionID, saved, signal);
                 if (signal.aborted) states.delete(sessionID);
                 signal.throwIfAborted();
+                if (!isCurrent()) { states.delete(sessionID); controller.abort(); return; }
                 entry.stored = saved;
               });
               signal.throwIfAborted();
@@ -361,15 +361,14 @@ export function createRouter(deps: RouterDeps): Router {
           const latest = deps.snapshot();
           const valid = !signal.aborted && active.get(sessionID) === controller && latest.revision === captured.revision && latest.routingAllowed && latest.config.mode === capturedMode && latest.config.feedback === capturedFeedback && entry.runtime.turn === capturedTurn && entry.runtime.forcedTier === capturedForce && entry.identity !== null && equal(entry.identity, selected.from) && equal(entry.stored.applied, selected.from) && event.model.providerID === selected.to.providerID && latest.config.providers.includes(selected.to.providerID) && indexOf(selected.to, latest) >= 0;
           if (!valid || result.kind === "invalidated") {
-            if (!signal.aborted) deps.log({ at: new Date(now()).toISOString(), sessionID, kind: event.kind, source, phase: "decision", proposalID: selected.id, outcome: "invalidated" });
+            if (isCurrent()) deps.log({ at: new Date(now()).toISOString(), sessionID, kind: event.kind, source, phase: "decision", proposalID: selected.id, outcome: "invalidated" });
             await clearPending(sessionID, entry); return;
           }
           deps.log({ at: new Date(now()).toISOString(), sessionID, kind: event.kind, source, phase: "decision", proposalID: selected.id, outcome: result.kind, ...(result.kind === "accepted" ? { via: capturedFeedback === "confirmation" ? result.via : "automatic" } : {}) });
           if (result.kind === "error") {
             await clearPending(sessionID, entry);
             signal.throwIfAborted();
-            const current = deps.snapshot();
-            if (current.revision !== captured.revision || !current.routingAllowed || current.config.mode !== capturedMode || current.config.feedback !== capturedFeedback) { states.delete(sessionID); return; }
+            if (!isCurrent()) { states.delete(sessionID); return; }
             serve(event, entry.runtime.index, sessionID, event.kind, "error", captured, { phase: "retained", outcome: "error", proposalID: selected.id });
             deps.emit({ sessionID, turn: capturedTurn, status: "error", from: selected.from, to: selected.to, reason: result.code });
             return;
@@ -384,8 +383,7 @@ export function createRouter(deps: RouterDeps): Router {
             await save(sessionID, saved, signal);
             if (signal.aborted) states.delete(sessionID);
             signal.throwIfAborted();
-            const current = deps.snapshot();
-            if (current.revision !== captured.revision || !current.routingAllowed || current.config.mode !== capturedMode || current.config.feedback !== capturedFeedback) { states.delete(sessionID); return; }
+            if (!isCurrent()) { states.delete(sessionID); return; }
             entry.stored = saved;
             serve(event, entry.runtime.index, sessionID, event.kind, "rejected", captured, { phase: "retained", outcome: "rejected", proposalID: selected.id });
             deps.emit({ sessionID, turn: capturedTurn, status: "rejected", from: selected.from, to: selected.to, reason: source });
@@ -413,6 +411,7 @@ export function createRouter(deps: RouterDeps): Router {
             try { await deps.stateStore.save(sessionID, applying); } catch { /* remain blocked locally */ }
             throw error;
           }
+          if (!isCurrent()) { states.delete(sessionID); blocked.delete(sessionID); return; }
           entry.stored = saved;
           if (routed) entry.runtime.lastRoutedTurn = capturedTurn;
           blocked.delete(sessionID);
@@ -420,7 +419,7 @@ export function createRouter(deps: RouterDeps): Router {
           deps.emit({ sessionID, turn: capturedTurn, status: "selected", from: selected.from, to: selected.to, reason: source });
         });
       } catch (error) {
-        if (!signal.aborted) {
+        if (isCurrent()) {
           deps.log({ at: new Date(now()).toISOString(), sessionID, kind: event.kind, source: "error", phase: "error", outcome: "error", ...(proposal ? { proposalID: proposal.id } : {}), message: "routing operation failed" });
           if (proposal) deps.emit({ sessionID, turn: capturedTurn, status: "error", from: proposal.from, to: proposal.to, reason: modelMutated ? "selection_ambiguous" : "storage_or_transport_error" });
         }

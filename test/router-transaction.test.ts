@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { defaultsJson, openConfigStore, writeConfigFile } from "../src/configstore";
 import { createRouter, type RouterDeps } from "../src/router";
 import { createSessionStateStore } from "../src/session-state";
-import type { ConfirmResult, Proposal } from "../src/confirmation";
+import { createConfirmation, type ConfirmationClient, type ConfirmResult, type Proposal } from "../src/confirmation";
 import type { RoutingEvent, StoredSession } from "../src/types";
 import { fakeDeps } from "./helpers";
 
@@ -29,6 +29,107 @@ function fixture() {
   return { deps, config, store, events, revise: () => revision++ };
 }
 const request = (sessionID: string) => ({ sessionID, kind: "primary", model: { providerID: "opencode-go", id: "auto", variant: undefined as string | undefined } });
+
+for (const stage of ["rejected", "error"] as const) for (const change of ["revision", "permission", "mode", "signal"] as const) {
+  test(`failed ${stage} checkpoint cannot publish an error after ${change} invalidation`, async () => {
+    const h = fixture(); let allowed = true;
+    const snapshot = h.deps.snapshot; h.deps.snapshot = () => ({ ...snapshot(), routingAllowed: allowed });
+    const logs: Record<string, unknown>[] = []; h.deps.log = (line) => { logs.push(line); };
+    h.deps.confirm = async (_proposal, context) => {
+      if (stage === "error") { await context.recordFormID("frm_test"); return { kind: "error", code: "offline" }; }
+      return { kind: "rejected" };
+    };
+    let started!: () => void; let reject!: (error: Error) => void;
+    const ready = new Promise<void>((resolve) => { started = resolve; });
+    h.deps.stateStore = { ...h.store, save: async (id, value, signal) => {
+      if (value.version === 1 && (stage === "rejected" ? !!value.lastRejected : !value.transition && value.applied.name === "quick")) {
+        started(); await new Promise<void>((_resolve, fail) => { reject = fail; });
+      }
+      await h.store.save(id, value, signal);
+    } };
+    await h.store.save("failed-stale", { version: 1, applied: { name: "quick", providerID: "opencode-go", model: "glm-5.3-flash", variant: "low" }, configRevision: 0, turn: 0 });
+    const controller = new AbortController(); const event = request("failed-stale");
+    const operation = createRouter(h.deps).onModelResolve(event, { signal: controller.signal });
+    await ready;
+    if (change === "revision") h.revise();
+    if (change === "permission") allowed = false;
+    if (change === "mode") h.config.mode = "off";
+    if (change === "signal") controller.abort();
+    reject(new Error("storage rejected")); await operation;
+    expect(event.model.id).toBe("auto");
+    expect(h.events).toEqual([]);
+    expect(logs.some((line) => line.phase === "error")).toBe(false);
+  });
+}
+
+for (const change of ["revision", "permission", "mode"] as const) {
+  test(`selected checkpoint remains authoritative without stale publication after ${change} changes`, async () => {
+    const h = fixture(); let allowed = true;
+    const snapshot = h.deps.snapshot; h.deps.snapshot = () => ({ ...snapshot(), routingAllowed: allowed });
+    const logs: Record<string, unknown>[] = []; h.deps.log = (line) => { logs.push(line); };
+    let started!: () => void; let release!: () => void;
+    const ready = new Promise<void>((resolve) => { started = resolve; });
+    h.deps.stateStore = { ...h.store, save: async (id, value, signal) => {
+      await h.store.save(id, value, signal);
+      if (value.version === 1 && value.applied.name === "pro" && !value.transition) { started(); await new Promise<void>((resolve) => { release = resolve; }); }
+    } };
+    const router = createRouter(h.deps); const event = request("final-stale");
+    const operation = router.onModelResolve(event); await ready;
+    if (change === "revision") h.revise();
+    if (change === "permission") allowed = false;
+    if (change === "mode") h.config.mode = "off";
+    release(); await operation;
+    expect(event.model.id).toBe("qwen4-max");
+    expect(h.events).toEqual([]);
+    expect(logs.some((line) => line.phase === "selected")).toBe(false);
+    expect(await h.store.load("final-stale")).toMatchObject({ applied: { name: "pro" } });
+    expect((await h.store.load("final-stale"))?.transition).toBeUndefined();
+    allowed = true; h.config.mode = "auto"; h.deps.stateStore = h.store;
+    const retry = request("final-stale"); await router.onModelResolve(retry);
+    expect(retry.model.id).toBe("qwen4-max");
+  });
+}
+
+for (const stage of ["before", "during", "after"] as const) for (const change of ["revision", "permission", "mode"] as const) {
+  test(`real confirmation never creates a stale form when ${change} changes ${stage} form ID persistence`, async () => {
+    const h = fixture(); let allowed = true;
+    const snapshot = h.deps.snapshot; h.deps.snapshot = () => ({ ...snapshot(), routingAllowed: allowed });
+    let started!: () => void; let release!: () => void; let creates = 0;
+    const ready = new Promise<void>((resolve) => { started = resolve; });
+    const gate = () => new Promise<void>((resolve) => { release = resolve; started(); });
+    const client: ConfirmationClient = {
+      info: async () => ({ version: "2.4.2", pid: 123, urls: [], paths: { tmp: "/tmp" } }),
+      identity: async () => ({ instanceID: "nonce" }),
+      subscribe: (signal) => ({ async *[Symbol.asyncIterator]() {
+        if (stage === "before") await gate();
+        yield { id: "evt_connected", type: "server.connected", data: {} };
+        await new Promise<void>((resolve) => { if (signal.aborted) resolve(); else signal.addEventListener("abort", () => resolve(), { once: true }); });
+      } }),
+      create: async () => { creates++; throw new Error("stale form was created"); },
+      cancel: async () => {},
+    };
+    const confirmation = createConfirmation({ location: "/project", version: "2.4.2", instanceID: "nonce", pid: 123,
+      discover: async () => ({ url: "http://test", auth: undefined }), makeClient: () => client });
+    const results: ConfirmResult[] = [];
+    h.deps.confirm = async (proposal, context) => {
+      const result = await confirmation.confirm(proposal, { ...context, recordFormID: async (id) => { await context.recordFormID(id); if (stage === "after") await gate(); } });
+      results.push(result); return result;
+    };
+    if (stage === "during") h.deps.stateStore = { ...h.store, save: async (id, value, signal) => {
+      await h.store.save(id, value, signal);
+      if (value.version === 1 && value.transition?.phase === "pending" && value.transition.formID) await gate();
+    } };
+    const event = request("stale-form"); const operation = createRouter(h.deps).onModelResolve(event);
+    await ready;
+    if (change === "revision") h.revise();
+    if (change === "permission") allowed = false;
+    if (change === "mode") h.config.mode = "off";
+    release(); await operation; await confirmation.dispose();
+    expect(creates).toBe(0); expect(results).toEqual([{ kind: "invalidated" }]);
+    expect(event.model.id).toBe("auto"); expect(h.events).toEqual([]);
+    if (stage === "before") expect((await h.store.load("stale-form"))?.transition?.formID).toBeUndefined();
+  });
+}
 
 for (const stage of ["unchanged", "rejected", "error"] as const) {
   for (const change of ["revision", "permission", "mode"] as const) {

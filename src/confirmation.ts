@@ -83,7 +83,7 @@ export function createConfirmation(deps: ConfirmationDeps) {
     finally { if (timer !== undefined) clear(timer); controller.abort(); }
   }
 
-  async function confirm(proposal: Proposal, context: { signal: AbortSignal; recordFormID(formID: string): Promise<void> }): Promise<ConfirmResult> {
+  async function confirm(proposal: Proposal, context: { signal: AbortSignal; isCurrent(): boolean; recordFormID(formID: string): Promise<void> }): Promise<ConfirmResult> {
     if (disposed || context.signal.aborted) return { kind: "invalidated" };
     const controller = new AbortController();
     let completed!: () => void;
@@ -126,6 +126,7 @@ export function createConfirmation(deps: ConfirmationDeps) {
         })();
         await context.recordFormID(formID);
         if (done) return;
+        if (!context.isCurrent()) { finish({ kind: "invalidated" }); return; }
         const describe = (tier: AppliedTier) => `${tier.name} (${tier.providerID}/${tier.model}, variant: ${tier.variant ?? "none"})`;
         const input: SessionFormCreateInput = {
           id: formID, sessionID: proposal.sessionID,

@@ -65,7 +65,7 @@ function fixture() {
     for (const [id, timer] of [...timers]) if (timer.at <= now) { timers.delete(id); timer.fn(); }
   };
   const start = (p = proposal, controller = new AbortController()) => confirmation.confirm(p, {
-    signal: controller.signal, recordFormID: async (id) => { recorded.push(id); },
+    signal: controller.signal, isCurrent: () => true, recordFormID: async (id) => { recorded.push(id); },
   });
   const ready = async (count = 1) => {
     for (let i = 0; i < 100 && created.length < count; i++) await Promise.resolve();
@@ -189,7 +189,7 @@ test("late POST acknowledgment after timeout repeats targeted cleanup", async ()
 
 test("failed persistence prevents creation", async () => {
   const f = fixture();
-  const result = await f.confirmation.confirm(proposal, { signal: new AbortController().signal, recordFormID: async () => { throw new Error("storage"); } });
+  const result = await f.confirmation.confirm(proposal, { signal: new AbortController().signal, isCurrent: () => true, recordFormID: async () => { throw new Error("storage"); } });
   expect(result.kind).toBe("error"); expect(f.created).toHaveLength(0);
 });
 
@@ -248,7 +248,7 @@ test("public SDK binds discovered endpoint, RPC location and native form without
       discover: async () => ({ url: "http://service", auth: { type: "basic", username: "user", password: "password" } }),
     });
     let saved = "";
-    expect(await f.confirm(proposal, { signal: new AbortController().signal, recordFormID: async (id) => { saved = id; } })).toEqual({ kind: "accepted", via: "reply" });
+    expect(await f.confirm(proposal, { signal: new AbortController().signal, isCurrent: () => true, recordFormID: async (id) => { saved = id; } })).toEqual({ kind: "accepted", via: "reply" });
     expect(saved).toMatch(/^frm_/);
     expect(requests.map(({ url }) => url.pathname)).toEqual(["/api/info", "/api/rpc/tier-router/hostIdentity", "/api/event", "/api/session/ses_1/form"]);
     expect(requests[1].url.searchParams.get("location[directory]")).toBe("/project");
