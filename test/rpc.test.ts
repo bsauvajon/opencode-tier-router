@@ -114,7 +114,9 @@ test("status signale un routage inactif", async () => {
 });
 
 test("status conserve le routage actif avec une erreur catalogue si deux paliers restent utilisables", async () => {
-  const { handlers } = await setup({ checkTiers: () => ["unknown variant"] });
+  const tiers = fakeDeps({ jev: null }).tiers();
+  expect(tiers.length).toBeGreaterThanOrEqual(2);
+  const { handlers } = await setup({ checkTiers: () => ["unknown variant"], tiersFor: () => tiers });
   const out = await handlers.status({});
   expect(out.routingActive).toBe(true);
   expect(out.fileErrors).toContain("unknown variant");
