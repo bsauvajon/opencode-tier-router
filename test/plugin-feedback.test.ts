@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Exit, Queue, Scope, Stream } from "effect";
 
 if (!process.env.TIER_ROUTER_INTEGRATION_CHILD) {
   test("plugin Effect integration in an isolated home", async () => {
-    const home = mkdtempSync("/tmp/opencode/tier-router-feedback-");
+    const home = mkdtempSync(join(tmpdir(), "tier-router-feedback-"));
     try {
       const child = Bun.spawn([process.execPath, "test", import.meta.path], {
         env: { ...process.env, HOME: home, TIER_ROUTER_INTEGRATION_CHILD: "1" },

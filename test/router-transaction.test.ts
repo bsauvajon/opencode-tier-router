@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defaultsJson, openConfigStore, writeConfigFile } from "../src/configstore";
 import { createRouter, type RouterDeps } from "../src/router";
@@ -129,7 +130,7 @@ for (const action of ["prompt", "force"] as const) {
 
 test("refusal survives config store restart but changed config, turn or target permits confirmation", async () => {
   const h = fixture();
-  const dir = mkdtempSync("/tmp/opencode/routing-config-");
+  const dir = mkdtempSync(join(tmpdir(), "routing-config-"));
   try {
     const path = join(dir, "config.json");
     const config = { ...defaultsJson(), feedback: "confirmation" };
