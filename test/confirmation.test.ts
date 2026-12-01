@@ -166,7 +166,7 @@ test("second stream connection invalidates host binding", async () => {
   expect((await result).kind).toBe("error");
 });
 
-test("cleanup failure cannot change an explicit reply", async () => {
+test("cleanup failure cannot change interruption invalidation", async () => {
   const f = fixture(); f.setCancelFails(); const controller = new AbortController(); const result = f.start(proposal, controller); await f.ready();
   controller.abort(); expect(await result).toEqual({ kind: "invalidated" }); expect(f.cancelled).toHaveLength(1);
 });
