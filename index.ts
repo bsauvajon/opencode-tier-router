@@ -27,6 +27,7 @@ const textOf = (message: any): string => {
 export default Plugin.define({
   id: "tier-router",
   async setup(ctx) {
+    const instanceID = crypto.randomUUID();
     const store = await openConfigStore({ path: CONFIG_PATH, options: ctx.options });
     const log = createJsonlLogger(store.current().decisionsLogPath);
     log({
@@ -161,6 +162,7 @@ export default Plugin.define({
     });
 
     const registration = await ctx.rpc.register(TierRouterRpc, {
+      hostIdentity: async () => ({ instanceID }),
       getConfig: (input) => handlers.getConfig(input as never) as never,
       saveConfig: (async (input: { config: unknown }) => {
         const result = await handlers.saveConfig(input);

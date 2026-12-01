@@ -6,6 +6,14 @@ import { loadConfigFile, openConfigStore, writeConfigFile } from "../src/configs
 import { createHandlers, type HandlerDeps } from "../src/rpc-handlers";
 import { createRouter } from "../src/router";
 import { fakeDeps } from "./helpers";
+import { TierRouterRpc } from "../src/rpc";
+
+test("RPC host identity declares read-only nonce contract", () => {
+  expect(Reflect.get(TierRouterRpc.methods, "hostIdentity")).toEqual({
+    input: { type: "object", additionalProperties: false },
+    output: { type: "object", properties: { instanceID: { type: "string" } }, required: ["instanceID"], additionalProperties: false },
+  });
+});
 
 const setup = async (overrides: Partial<HandlerDeps> = {}) => {
   const path = join(mkdtempSync(join(tmpdir(), "tr-rpc-")), "config.json");

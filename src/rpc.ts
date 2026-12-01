@@ -5,6 +5,15 @@ const empty = { type: "object", additionalProperties: false } as const;
 export const TierRouterRpc = Rpc.define({
   id: "tier-router",
   methods: {
+    hostIdentity: {
+      input: empty,
+      output: {
+        type: "object",
+        properties: { instanceID: { type: "string" } },
+        required: ["instanceID"],
+        additionalProperties: false,
+      },
+    },
     getConfig: {
       input: empty,
       output: {
