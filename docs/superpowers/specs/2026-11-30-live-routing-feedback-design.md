@@ -2,7 +2,7 @@
 
 Date : 2026-11-30
 
-Statut : approuvée le 2026-11-30
+Statut : approuvée le 2026-11-30 ; amendée le 2026-12-01 selon décision utilisateur
 
 ## Objectif
 
@@ -107,16 +107,21 @@ questions et décisions contradictoires ; les sessions restent indépendantes.
   active et à son interruption. Après arrêt ou rechargement, invalider les
   anciennes propositions et nettoyer leurs formulaires au mieux ; une ancienne
   échéance ne devient jamais un accord après redémarrage.
-- L'identité du palier courant doit suivre le palier effectivement appliqué,
+- « Appliqué » désigne ici le modèle sélectionné par Tier Router dans son hook
+  de résolution ; cela ne prouve ni son exécution ni le choix final après les
+  hooks ou plugins suivants. L'identité du palier courant suit cette sélection,
   pas seulement un index susceptible de changer après réordonnancement de la
   configuration. Conserver par session les métadonnées nécessaires à sa reprise,
   sans prompts ni sorties d'outil. Un changement de configuration ne doit pas
   produire une substitution silencieuse. Si le palier précédent ne peut pas
-  être retrouvé ou utilisé lors d'une reprise, signaler la situation et ne pas
-  appliquer un autre palier sans confirmation.
+  être retrouvé lors d'une reprise, signaler la situation et ne pas sélectionner
+  un autre palier sans confirmation.
 - Conserver les protections existantes de validation, de capacité et d'erreurs.
   Le journal reste limité aux métadonnées ; distinguer proposition, décision,
-  application et erreur sans inclure le contenu des messages.
+  sélection par Tier Router et erreur sans inclure le contenu des messages.
+- Une interruption ou un crash entre l'intention durable `applying` et le
+  checkpoint durable de sélection laisse un état ambigu qui bloque les
+  transitions suivantes ; ne jamais le convertir en sélection ou refus supposé.
 
 ## Vérification et documentation
 
