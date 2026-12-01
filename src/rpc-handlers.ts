@@ -2,7 +2,7 @@ import { defaultsJson, loadConfigFile, writeConfigFile, type ConfigStore } from 
 import { parseConfigObject } from "./config";
 import type { Router } from "./router";
 import type { SpendLedger } from "./spend";
-import type { RouterConfig, Tier } from "./types";
+import type { RouterConfig, Tier, TierInfo } from "./types";
 
 export interface ModelOption {
   model: string;
@@ -21,6 +21,7 @@ export interface HandlerDeps {
   ledger: SpendLedger;
   models: ModelOption[];
   checkTiers: (config: RouterConfig) => string[];
+  tiersFor: (config: RouterConfig) => TierInfo[];
   decisions: () => Record<string, unknown>[];
   probe: () => Promise<{ model: string; latencyMs: number }>;
   emit: (at: number) => void;
@@ -85,12 +86,12 @@ export function createHandlers(deps: HandlerDeps) {
     },
 
     async status(_input: Record<string, never>) {
-      const config = deps.store.current();
+      const { config, routingAllowed } = deps.store.snapshot();
       const decisions = deps.decisions();
       const tierErrors = deps.checkTiers(config);
       return {
         mode: config.mode,
-        routingActive: tierErrors.length === 0 && config.tiers.length >= 2,
+        routingActive: routingAllowed && deps.tiersFor(config).length >= 2,
         lastDecision: decisions[0] ?? null,
         spend: {
           ...(deps.ledger.snapshot(now()) as unknown as Record<string, unknown>),

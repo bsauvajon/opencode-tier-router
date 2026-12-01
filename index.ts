@@ -1,6 +1,6 @@
-import { Plugin } from "@opencode/plugin";
-import { Schema } from "effect";
-import { ALIAS_ID, registerAlias } from "./src/alias";
+import { Model, Plugin, Tool } from "@opencode/plugin/effect";
+import { Effect, Queue, Schema, Stream, type JsonSchema } from "effect";
+import { ALIAS_ID, ALIAS_NAME } from "./src/alias";
 import { checkTiers } from "./src/catalog";
 import { createConfirmation } from "./src/confirmation";
 import { CONFIG_PATH, openConfigStore } from "./src/configstore";
@@ -13,7 +13,7 @@ import { createSessionStateStore } from "./src/session-state";
 import { TierRouterRpc } from "./src/rpc";
 import { createHandlers, type ModelOption } from "./src/rpc-handlers";
 import { openLedger } from "./src/spend";
-import type { RouterConfig, TierInfo } from "./src/types";
+import type { RouterConfig, RoutingEvent, TierInfo } from "./src/types";
 
 const MAX_TURN_CHARS = 2_000;
 
@@ -28,16 +28,17 @@ const textOf = (message: Record<string, unknown>): string => {
 
 export default Plugin.define({
   id: "tier-router",
-  async setup(ctx) {
+  effect: (ctx) => Effect.gen(function* () {
+    const attempt = <A>(run: (signal: AbortSignal) => Promise<A>) => Effect.tryPromise({ try: run, catch: () => new Error("tier-router operation failed") });
     const instanceID = crypto.randomUUID();
-    const store = await openConfigStore({ path: CONFIG_PATH, options: ctx.options });
+    const store = yield* attempt(() => openConfigStore({ path: CONFIG_PATH, options: ctx.options }));
     const log = createJsonlLogger(store.current().decisionsLogPath);
     log({
       at: new Date().toISOString(),
       source: "config",
       path: CONFIG_PATH,
       mode: store.current().mode,
-      errors: store.errors,
+      errors: store.errors.map(() => "invalid or unreadable configuration"),
       optionsIgnored: store.optionsIgnored,
     });
 
@@ -45,11 +46,11 @@ export default Plugin.define({
     const catalog = new Map<string, { variants: string[] }>();
     const prices = new Map<string, { price: { input: number; output: number; cacheRead: number; cacheWrite: number }; context: number; output: number }>();
     const modelOptions: ModelOption[] = [];
-    const listed = await ctx.model.list();
-    for (const model of (listed as any).data as any[]) {
+    const listed = yield* ctx.model.list();
+    for (const model of listed.data) {
       if (!providers.includes(model.providerID)) continue;
-      const id = (model.modelID ?? model.id) as string;
-      const variants = (model.variants ?? []).map((variant: any) => variant.id as string);
+      const id = model.modelID;
+      const variants = (model.variants ?? []).map((variant) => variant.id);
       catalog.set(id, { variants });
       const cost = model.cost?.[0];
       if (!cost) continue;
@@ -103,22 +104,24 @@ export default Plugin.define({
     };
     refreshTiers();
 
-    const ledger = await openLedger(store.current().ledgerPath);
+    const ledger = yield* attempt(() => openLedger(store.current().ledgerPath));
     const lastStep = new Map<string, { input: number; output: number; cacheRead: number; cacheWrite: number }>();
     const stepModels = new Map<string, string>();
 
     const confirmation = createConfirmation({ location: ctx.location.directory, version: ctx.app.version, instanceID });
+    yield* Effect.addFinalizer(() => attempt(() => confirmation.dispose()).pipe(Effect.ignore));
+    const routingEvents = yield* Queue.unbounded<{ type: "routing"; event: RoutingEvent } | { type: "changed"; at: number }>();
     const stateStore = createSessionStateStore({
       get: async (key, signal) => {
         signal?.throwIfAborted();
-        const value = await ctx.storage.get(key);
+        const value = await Effect.runPromise(ctx.storage.get(key), signal ? { signal } : undefined);
         signal?.throwIfAborted();
         return value;
       },
       set: async (key, value, signal) => {
         signal?.throwIfAborted();
         if (!Schema.is(Schema.Json)(value)) throw new TypeError("Session state must be JSON");
-        await ctx.storage.set(key, value);
+        await Effect.runPromise(ctx.storage.set(key, value), signal ? { signal } : undefined);
         signal?.throwIfAborted();
       },
     });
@@ -130,22 +133,26 @@ export default Plugin.define({
       stateStore,
       confirm: confirmation.confirm,
       cancelForm: confirmation.cancel,
-      emit: () => {},
+      emit: (event) => { Queue.offerUnsafe(routingEvents, { type: "routing", event }); },
       ledger,
-      log,
+      log: (event) => log(event.source === "error" ? { ...event, message: "routing operation failed" } : event),
       askJev: (input, signal) =>
         askJev(
           {
-            decisions: (request) => ctx.experimental.generate.decisions(request as never),
+            decisions: async (request, requestSignal) => {
+              const apiRequest = { ...request, model: Schema.decodeUnknownSync(Model.Ref)(request.model) } as Parameters<typeof ctx.experimental.generate.decisions>[0];
+              const result = await Effect.runPromise(ctx.experimental.generate.decisions(apiRequest), { signal: requestSignal });
+              return { ...result, answers: result.answers.map((answer) => answer.type === "choice" || answer.type === "score" ? { ...answer, probabilities: [...answer.probabilities] } : answer) };
+            },
             config: store.current(),
-            onError: (message) => log({ at: new Date().toISOString(), source: "jev-error", message }),
+            onError: () => log({ at: new Date().toISOString(), source: "jev-error", message: "classifier request failed" }),
           },
           input,
           signal,
         ),
       readTurns: async (sessionID, signal) => {
         signal?.throwIfAborted();
-        const result: unknown = await ctx.session.context({ sessionID });
+        const result = await Effect.runPromise(ctx.session.context({ sessionID: sessionID as Parameters<typeof ctx.session.context>[0]["sessionID"] }), signal ? { signal } : undefined);
         signal?.throwIfAborted();
         const messages: unknown[] = Array.isArray(result) ? result : typeof result === "object" && result !== null && "messages" in result && Array.isArray(result.messages) ? result.messages : [];
         const turns = messages
@@ -176,104 +183,111 @@ export default Plugin.define({
       ledger,
       models: modelOptions,
       checkTiers: tiersCheck,
+      tiersFor: (config) => tiersFor(config).tiers,
       decisions: () =>
         readDecisions(store.current().decisionsLogPath, 60).filter((entry) => typeof entry.tier === "string").slice(0, 30),
       probe: async () => {
         const started = Date.now();
         const model = parseModel(store.current().classifier.model);
-        await ctx.experimental.generate.decisions({
-          model,
+        await Effect.runPromise(ctx.experimental.generate.decisions({
+          model: Schema.decodeUnknownSync(Model.Ref)(model),
           input: [{ type: "text", text: "ping" }],
           questions: [{ type: "predicate", name: "ping", instructions: "Is this a ping?" }],
-        } as never);
+        }));
         return { model: `${model.providerID}/${model.id}`, latencyMs: Date.now() - started };
       },
       emit: () => {},
     });
 
-    const registration = await ctx.rpc.register(TierRouterRpc, {
-      hostIdentity: async () => ({ instanceID }),
-      getConfig: (input) => handlers.getConfig(input as never) as never,
-      saveConfig: (async (input: { config: unknown }) => {
-        const result = await handlers.saveConfig(input);
+    const registration = yield* ctx.rpc.register(TierRouterRpc, {
+      hostIdentity: () => Effect.succeed({ instanceID }),
+      getConfig: () => attempt(() => handlers.getConfig({})).pipe(Effect.orDie),
+      saveConfig: (input) => Effect.gen(function* () {
+        const result = yield* attempt(() => handlers.saveConfig(input as { config: unknown }));
         if (result.ok) {
           refreshTiers();
-          await registration.events.emit("changed", { at: Date.now() });
+          Queue.offerUnsafe(routingEvents, { type: "changed", at: Date.now() });
         }
-        return result as never;
-      }) as never,
-      resetConfig: (async (input: unknown) => {
-        const result = await handlers.resetConfig(input as never);
+        return result;
+      }).pipe(Effect.orDie),
+      resetConfig: () => Effect.gen(function* () {
+        const result = yield* attempt(() => handlers.resetConfig({}));
         if (result.ok) {
           refreshTiers();
-          await registration.events.emit("changed", { at: Date.now() });
+          Queue.offerUnsafe(routingEvents, { type: "changed", at: Date.now() });
         }
-        return result as never;
-      }) as never,
-      status: (input) => handlers.status(input as never) as never,
-      probeClassifier: (input) => handlers.probeClassifier(input as never) as never,
+        return result;
+      }).pipe(Effect.orDie),
+      status: () => attempt(() => handlers.status({})).pipe(Effect.orDie),
+      probeClassifier: () => attempt(() => handlers.probeClassifier({})).pipe(Effect.orDie),
     });
+    yield* Effect.forever(Effect.flatMap(Queue.take(routingEvents), (item) => (item.type === "routing"
+      ? registration.events.emit("routing", { ...item.event })
+      : registration.events.emit("changed", { at: item.at })).pipe(Effect.ignore))).pipe(Effect.forkScoped);
 
     const control = createControl({
       router,
       config: store.current(),
       notify: async (sessionID, text) => {
-        await ctx.session.synthetic({ sessionID, text } as never);
+        await Effect.runPromise(ctx.session.synthetic({ sessionID: sessionID as Parameters<typeof ctx.session.synthetic>[0]["sessionID"], text }));
       },
     });
-    await ctx.command.transform((editor) => {
+    yield* ctx.command.transform((editor) => {
       editor.add({
         name: control.command.name,
         description: control.command.description,
-        execute: (input) => control.command.execute(input as never),
+        execute: (input) => attempt(() => control.command.execute(input)),
       });
     });
-    await ctx.tool.transform((editor) => {
+    yield* ctx.tool.transform((editor) => {
       editor.add({
         name: control.tool.name,
         description: control.tool.description,
-        input: control.tool.input as never,
-        execute: (input, context) => control.tool.execute(input as never, context as never),
+        input: control.tool.input as JsonSchema.JsonSchema,
+        execute: (input, context) => Effect.tryPromise({
+          try: () => control.tool.execute(Schema.decodeUnknownSync(Schema.Struct({ tier: Schema.NullOr(Schema.String) }))(input), context),
+          catch: (error) => new Tool.Error({ message: String((error as Error)?.message ?? error) }),
+        }),
       });
     });
 
     if (currentTiers.length > 0) {
-      try {
-        await registerAlias(ctx, {
-          providers,
-          aliasID: ALIAS_ID,
-          sourceModelID: store.current().sourceModelID,
-        });
+      const missing: string[] = [];
+      yield* ctx.model.transform((editor) => {
         for (const providerID of providers) {
-          await ctx.session.hook(
+          const source = editor.get(providerID, store.current().sourceModelID);
+          if (!source) { missing.push(providerID); continue; }
+          const limit = { ...source.limit };
+          editor.update(providerID, ALIAS_ID, (model) => {
+            model.name = ALIAS_NAME;
+            model.limit = limit;
+            model.capabilities = { tools: true, input: ["text"], output: ["text"] };
+            model.variants = [];
+          });
+        }
+      });
+      if (missing.length) {
+        log({ at: new Date().toISOString(), source: "config", error: "source model not found" });
+      } else {
+        for (const providerID of providers) {
+          yield* ctx.session.hook(
             "experimental.model.resolve",
-            (event) => router.onModelResolve(event as never),
+            (event) => attempt((signal) => router.onModelResolve(event, { signal })).pipe(Effect.orDie),
             { providerID },
           );
         }
-        await ctx.session.hook("prompt", (event) => router.onPrompt(event as never));
-      } catch (error) {
-        log({
-          at: new Date().toISOString(),
-          source: "config",
-          error: String((error as Error)?.message ?? error),
-        });
+        yield* ctx.session.hook("prompt", (event) => attempt((signal) => router.onPrompt(event, { signal })).pipe(Effect.orDie));
       }
     }
 
-    const controller = new AbortController();
-    void (async () => {
-      try {
-        for await (const event of ctx.event.subscribe({
-          types: ["session.step.started", "session.step.ended"],
-          signal: controller.signal,
-        })) {
+    yield* ctx.event.subscribe({ types: ["session.step.started", "session.step.ended"] }).pipe(
+      Stream.runForEach((event) => Effect.sync(() => {
           const data = (event as any).data ?? {};
           if ((event as any).type === "session.step.started") {
             if (typeof data.assistantMessageID === "string" && typeof data.model?.id === "string") {
               stepModels.set(data.assistantMessageID, data.model.id);
             }
-            continue;
+            return;
           }
           if (typeof data.assistantMessageID === "string") {
             const reported = typeof data.cost === "number" ? data.cost : 0;
@@ -304,16 +318,9 @@ export default Plugin.define({
               cacheWrite: tokens.cache?.write ?? tokens.cacheWrite ?? 0,
             });
           }
-        }
-      } catch {
-        /* the subscription ends when the plugin unloads */
-      }
-    })();
-
-    return async () => {
-      controller.abort();
-      await confirmation.dispose();
-      await registration.dispose();
-    };
-  },
+      })),
+      Effect.ignore,
+      Effect.forkScoped,
+    );
+  }).pipe(Effect.orDie),
 });

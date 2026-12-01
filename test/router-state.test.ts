@@ -313,25 +313,27 @@ test("actual plugin snapshot routes fresh session to synthetic source fallback",
   const home = mkdtempSync(join(tmpdir(), "fallback-test-"));
   const script = `
     import plugin from './index.ts';
+    import { Effect, Exit, Scope, Stream } from 'effect';
     const hooks = new Map(), values = new Map();
     const source = { providerID: 'opencode-go', modelID: 'glm-5.3-flash', variants: [], cost: [{ input: 1, output: 1 }], limit: { context: 100000, output: 10000 } };
     const ctx = {
       app: { version: 'test' }, location: { directory: process.cwd() }, options: {},
-      model: { list: async () => ({ data: [source] }), transform: async (fn) => fn({ get: () => source, update: () => {} }) },
-      storage: { get: async (k) => values.get(k), set: async (k, v) => values.set(k, v) },
-      rpc: { register: async () => ({ events: { emit: async () => {} }, dispose: async () => {} }) },
-      command: { transform: async (fn) => fn({ add() {} }) }, tool: { transform: async (fn) => fn({ add() {} }) },
-      session: { hook: async (name, fn) => hooks.set(name, fn), context: async () => [], synthetic: async () => {} },
-      event: { subscribe: async function* () {} }, experimental: { generate: { decisions: async () => ({}) } },
+      model: { list: () => Effect.succeed({ data: [source] }), transform: (fn) => Effect.sync(() => fn({ get: () => source, update: () => {} })) },
+      storage: { get: (k) => Effect.sync(() => values.get(k)), set: (k, v) => Effect.sync(() => { values.set(k, v); }) },
+      rpc: { register: () => Effect.succeed({ events: { emit: () => Effect.void }, dispose: Effect.void }) },
+      command: { transform: (fn) => Effect.sync(() => fn({ add() {} })) }, tool: { transform: (fn) => Effect.sync(() => fn({ add() {} })) },
+      session: { hook: (name, fn) => Effect.sync(() => { hooks.set(name, fn); }), context: () => Effect.succeed([]), synthetic: () => Effect.void },
+      event: { subscribe: () => Stream.never }, experimental: { generate: { decisions: () => Effect.succeed({ answers: [] }) } },
     };
-    const cleanup = await plugin.setup(ctx);
+    const scope = await Effect.runPromise(Scope.make());
+    await Effect.runPromise(Effect.provideService(plugin.effect(ctx), Scope.Scope, scope));
     const request = { sessionID: 'fallback', kind: 'primary', model: { providerID: 'opencode-go', id: 'auto' } };
-    await hooks.get('experimental.model.resolve')(request);
+    await Effect.runPromise(hooks.get('experimental.model.resolve')(request));
     values.set('tier-router:session:existing', { version: 1, configRevision: 0, turn: 0, applied: { name: 'quick', providerID: 'opencode-go', model: 'glm-5.3-flash', variant: 'low' } });
     const existing = { sessionID: 'existing', kind: 'primary', model: { providerID: 'opencode-go', id: 'auto' } };
-    await hooks.get('experimental.model.resolve')(existing);
+    await Effect.runPromise(hooks.get('experimental.model.resolve')(existing));
     console.log(JSON.stringify({ model: request.model, state: values.get('tier-router:session:fallback'), existing: existing.model }));
-    await cleanup();
+    await Effect.runPromise(Scope.close(scope, Exit.void));
   `;
   try {
     const child = Bun.spawn([process.execPath, "-e", script], { cwd: process.cwd(), env: { ...process.env, HOME: home }, stdout: "pipe", stderr: "pipe" });

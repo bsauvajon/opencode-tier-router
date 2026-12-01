@@ -35,6 +35,7 @@ const setup = async (overrides: Partial<HandlerDeps> = {}) => {
       { model: "glm-5.3-flash", variants: ["low", "high", "max"], inputPrice: 0.15, outputPrice: 0.5, cacheReadPrice: 0.03, context: 1_000_000, maxOutput: 131_072 },
     ],
     checkTiers: () => [],
+    tiersFor: () => router.tiers(),
     decisions: () => [],
     probe: async () => ({ model: "opencode-go/jev-1.14", latencyMs: 42 }),
     emit: (at) => emitted.push(at),
@@ -106,7 +107,7 @@ test("status expose la dernière décision et la dépense", async () => {
 });
 
 test("status signale un routage inactif", async () => {
-  const { handlers } = await setup({ checkTiers: () => ["no priced tier"] });
+  const { handlers } = await setup({ checkTiers: () => ["no priced tier"], tiersFor: () => [] });
   const out = await handlers.status({});
   expect(out.routingActive).toBe(false);
   expect(out.fileErrors).toContain("no priced tier");
