@@ -8,7 +8,6 @@ export default Plugin.define({
     const seen = new Set<string>();
     const selected = new Map<string, string>();
     const simulated = new Map<string, string>();
-    const latest = new Map<string, number>();
     let unsubscribe: (() => void) | undefined;
     let active = true;
     const subscribe = () => {
@@ -20,22 +19,20 @@ export default Plugin.define({
         const route = context.ui.router.current();
         const location = context.location ?? context.data.location.default();
         const data = event.data as unknown as RoutingEvent;
-        if (route.type !== "session" || route.sessionID !== data.sessionID || event.location.directory !== location.directory || seen.has(event.id) || event.created < (latest.get(data.sessionID) ?? 0)) return;
+        if (route.type !== "session" || route.sessionID !== data.sessionID || event.location.directory !== location.directory || seen.has(event.id)) return;
         seen.add(event.id);
-        latest.set(data.sessionID, event.created);
         const identity = (tier: AppliedTier) => JSON.stringify([tier.name, tier.providerID, tier.model, tier.variant]);
         const describe = (tier: AppliedTier) => `${tier.name} (${tier.model}, variante ${tier.variant ?? "aucune"})`;
         if (!data.to || !["selected", "simulated", "rejected", "error"].includes(data.status)) return;
         const to = identity(data.to);
         if ((data.status === "selected" || data.status === "simulated") && data.from && identity(data.from) === to) return;
         if (data.status === "selected") {
-          if (selected.get(data.sessionID) === to) return;
+          if (!data.from && selected.get(data.sessionID) === to) return;
           selected.set(data.sessionID, to);
         }
-        if (data.status === "simulated") {
-          const change = `${data.from ? identity(data.from) : ""}:${to}`;
-          if (simulated.get(data.sessionID) === change) return;
-          simulated.set(data.sessionID, change);
+        if (data.status === "simulated" && !data.from) {
+          if (simulated.get(data.sessionID) === to) return;
+          simulated.set(data.sessionID, to);
         }
         const transition = `${data.from ? `${describe(data.from)} → ` : ""}${describe(data.to)}`;
         const message = data.status === "selected" ? `Tier Router a sélectionné ${transition} : ${data.reason}`

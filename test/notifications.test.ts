@@ -78,7 +78,7 @@ test("Desktop GUI filters sessions, shows changes and simulations, and cleans up
   expect(JSON.stringify(toasts[1])).not.toContain("exécuté");
   first.emit(event("evt_shadow", { ...changed, status: "simulated", from: pro, to: quick }));
   expect(JSON.stringify(toasts[2]).toLowerCase()).toContain("simulation");
-  first.emit(event("evt_shadow_duplicate", { ...changed, status: "simulated", from: pro, to: quick }));
+  first.emit(event("evt_shadow", { ...changed, status: "simulated", from: pro, to: quick }));
   expect(toasts).toHaveLength(3);
   first.emit(event("evt_rejected", { ...changed, status: "rejected", from: pro, to: quick, reason: "budget" }));
   first.emit(event("evt_error", { ...changed, status: "error", from: pro, to: quick, reason: "transport" }));
@@ -88,7 +88,7 @@ test("Desktop GUI filters sessions, shows changes and simulations, and cleans up
   setConnected(false); setClient(second); setConnected(true);
   expect(first.count()).toBe(0); expect(second.count()).toBe(1);
   stale(event("evt_stale", changed)); second.emit(event("evt_change", changed));
-  second.emit({ ...event("evt_old_unseen", { ...changed, to: { ...pro, variant: "old" } }), created: 1 });
+  second.emit({ ...event("evt_change", { ...changed, to: { ...pro, variant: "old" } }), created: 1 });
   expect(toasts).toHaveLength(5);
   second.emit(event("evt_new", { ...changed, to: { ...pro, variant: "max" } }));
   expect(toasts).toHaveLength(6);
@@ -129,7 +129,7 @@ test("TUI filters sessions, reconnects without stale events, and unsubscribes", 
   expect(JSON.stringify(toasts[1])).not.toContain("exécuté");
   first.emit(event("evt_shadow", { ...changed, status: "simulated", from: pro, to: quick }));
   expect(JSON.stringify(toasts[2]).toLowerCase()).toContain("simulation");
-  first.emit(event("evt_shadow_duplicate", { ...changed, status: "simulated", from: pro, to: quick }));
+  first.emit(event("evt_shadow", { ...changed, status: "simulated", from: pro, to: quick }));
   expect(toasts).toHaveLength(3);
   first.emit(event("evt_rejected", { ...changed, status: "rejected", from: pro, to: quick, reason: "budget" }));
   first.emit(event("evt_error", { ...changed, status: "error", from: pro, to: quick, reason: "transport" }));
@@ -138,7 +138,7 @@ test("TUI filters sessions, reconnects without stale events, and unsubscribes", 
   const stale = first.old()!; current = second; reconnect();
   expect(first.count()).toBe(0); expect(second.count()).toBe(1);
   stale(event("evt_stale", changed)); second.emit(event("evt_change", changed));
-  second.emit({ ...event("evt_old_unseen", { ...changed, to: { ...pro, variant: "old" } }), created: 1 });
+  second.emit({ ...event("evt_change", { ...changed, to: { ...pro, variant: "old" } }), created: 1 });
   expect(toasts).toHaveLength(5);
   second.emit(event("evt_new", { ...changed, to: { ...pro, variant: "max" } })); expect(toasts).toHaveLength(6);
   route = { type: "home" }; second.emit(event("evt_home", changed)); expect(toasts).toHaveLength(6);
@@ -146,3 +146,83 @@ test("TUI filters sessions, reconnects without stale events, and unsubscribes", 
   route = { type: "session", sessionID: "ses_1" }; closed(event("evt_after_close", { ...changed, to: quick })); expect(toasts).toHaveLength(6);
   expect(TierRouterRpc.events.routing).toBeDefined();
 });
+
+for (const kind of ["Desktop", "TUI"] as const) {
+  async function setup() {
+    const first = client(); const second = client(); const toasts: any[] = [];
+    const [currentClient, setClient] = solid.createSignal(first);
+    const [connected, setConnected] = solid.createSignal(true);
+    let session = "ses_1"; let reconnect!: () => void; let stop!: () => void | Promise<void>;
+    if (kind === "Desktop") {
+      solid.createRoot((dispose) => {
+        stop = dispose;
+        guiPlugin().setup({
+          app: { platform: "desktop" }, get client() { return currentClient(); },
+          sessions: { current: () => ({ id: session, location: { directory: "/project" }, server: { builtin: true } }) },
+          servers: { list: () => ["sidecar"], get: () => ({ builtin: true, connected: connected() }) },
+          toast: { show: (toast: any) => { toasts.push(toast); } }, ui: {}, t: (key: string) => key, add: () => {},
+        });
+      });
+    } else {
+      const tui = (await import("opencode-tier-router/tui")).default;
+      const context = {
+        get client() { return currentClient(); }, location: { directory: "/project" },
+        data: { on: (_type: string, fn: () => void) => { reconnect = fn; return () => {}; } },
+        ui: { router: { current: () => ({ type: "session", sessionID: session }) }, toast: { show: (toast: any) => { toasts.push(toast); } } },
+      };
+      stop = (await tui.setup(context as never))!;
+    }
+    return { first, second, toasts, session: (value: string) => { session = value; }, stop,
+      disconnect: () => { if (kind === "Desktop") setConnected(false); setClient(second); },
+      reconnect: () => { if (kind === "Desktop") setConnected(true); else reconnect(); } };
+  }
+
+  test(`${kind}: returning to a session displays a real transition`, async () => {
+    const f = await setup();
+    try {
+      f.first.emit(event("initial", selected));
+      f.session("ses_other"); f.first.emit(event("hidden", changed));
+      f.session("ses_1"); f.first.emit(event("return", { ...changed, from: pro, to: quick }));
+      expect(f.toasts).toHaveLength(2);
+      expect(JSON.stringify(f.toasts[1])).toContain("pro"); expect(JSON.stringify(f.toasts[1])).toContain("quick");
+    } finally { await f.stop(); }
+  });
+
+  test(`${kind}: repeated initial choice and unchanged transition produce no duplicate`, async () => {
+    const f = await setup();
+    try {
+      f.first.emit(event("initial", selected));
+      f.first.emit(event("initial-again", selected));
+      f.first.emit(event("unchanged", { ...selected, from: quick }));
+      expect(f.toasts).toHaveLength(1);
+    } finally { await f.stop(); }
+  });
+
+  test(`${kind}: a transition after a missed disconnected event is displayed`, async () => {
+    const f = await setup();
+    try {
+      f.first.emit(event("initial", selected));
+      f.disconnect(); f.first.emit(event("missed", changed)); f.reconnect();
+      f.second.emit(event("after", { ...changed, from: pro, to: quick }));
+      expect(f.toasts).toHaveLength(2);
+    } finally { await f.stop(); }
+  });
+
+  test(`${kind}: a valid new event survives server clock rollback`, async () => {
+    const f = await setup();
+    try {
+      f.first.emit({ ...event("before", selected), created: 5000 });
+      f.first.emit({ ...event("after", changed), created: 1000 });
+      expect(f.toasts).toHaveLength(2);
+    } finally { await f.stop(); }
+  });
+
+  test(`${kind}: distinct explicit simulations are not suppressed`, async () => {
+    const f = await setup();
+    try {
+      const simulation = { ...changed, status: "simulated" };
+      f.first.emit(event("simulation-one", simulation)); f.first.emit(event("simulation-two", simulation));
+      expect(f.toasts).toHaveLength(2);
+    } finally { await f.stop(); }
+  });
+}
