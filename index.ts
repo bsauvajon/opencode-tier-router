@@ -1,25 +1,27 @@
 import { Plugin } from "@opencode/plugin";
+import { Schema } from "effect";
 import { ALIAS_ID, registerAlias } from "./src/alias";
 import { checkTiers } from "./src/catalog";
+import { createConfirmation } from "./src/confirmation";
 import { CONFIG_PATH, openConfigStore } from "./src/configstore";
 import { createControl } from "./src/control";
 import { askJev, parseModel } from "./src/jev";
 import { createJsonlLogger, readDecisions } from "./src/log";
 import { estimateStepCost, toTierInfos } from "./src/policy";
-import { createRouter } from "./src/router";
+import { createRouter, type Turn } from "./src/router";
+import { createSessionStateStore } from "./src/session-state";
 import { TierRouterRpc } from "./src/rpc";
 import { createHandlers, type ModelOption } from "./src/rpc-handlers";
 import { openLedger } from "./src/spend";
-import type { TierInfo } from "./src/types";
+import type { RouterConfig, TierInfo } from "./src/types";
 
 const MAX_TURN_CHARS = 2_000;
 
-const textOf = (message: any): string => {
-  if (typeof message?.text === "string") return message.text.slice(0, MAX_TURN_CHARS);
-  const content = Array.isArray(message?.content) ? message.content : [];
+const textOf = (message: Record<string, unknown>): string => {
+  if (typeof message.text === "string") return message.text.slice(0, MAX_TURN_CHARS);
+  const content: unknown[] = Array.isArray(message.content) ? message.content : [];
   return content
-    .filter((part: any) => part?.type === "text" && typeof part.text === "string")
-    .map((part: any) => part.text as string)
+    .flatMap((part) => typeof part === "object" && part !== null && "type" in part && part.type === "text" && "text" in part && typeof part.text === "string" ? [part.text] : [])
     .join("\n")
     .slice(0, MAX_TURN_CHARS);
 };
@@ -73,8 +75,7 @@ export default Plugin.define({
     const tiersCheck = (config: Parameters<typeof checkTiers>[0]) => checkTiers(config, catalog, priced);
 
     let currentTiers: TierInfo[] = [];
-    const refreshTiers = (): void => {
-      const config = store.current();
+    const tiersFor = (config: RouterConfig): TierInfo[] => {
       let tiers = toTierInfos(config.tiers, prices);
       if (tiers.length < 2) {
         const source = prices.get(config.sourceModelID);
@@ -90,7 +91,10 @@ export default Plugin.define({
           ];
         }
       }
-      currentTiers = tiers;
+      return tiers;
+    };
+    const refreshTiers = (): void => {
+      currentTiers = tiersFor(store.current());
       if (currentTiers.length < 2) {
         log({ at: new Date().toISOString(), source: "config", error: "routing inactive: no usable tier" });
       }
@@ -101,9 +105,30 @@ export default Plugin.define({
     const lastStep = new Map<string, { input: number; output: number; cacheRead: number; cacheWrite: number }>();
     const stepModels = new Map<string, string>();
 
+    const confirmation = createConfirmation({ location: ctx.location.directory, version: ctx.app.version, instanceID });
+    const stateStore = createSessionStateStore({
+      get: async (key, signal) => {
+        signal?.throwIfAborted();
+        const value = await ctx.storage.get(key);
+        signal?.throwIfAborted();
+        return value;
+      },
+      set: async (key, value, signal) => {
+        signal?.throwIfAborted();
+        if (!Schema.is(Schema.Json)(value)) throw new TypeError("Session state must be JSON");
+        await ctx.storage.set(key, value);
+        signal?.throwIfAborted();
+      },
+    });
     const router = createRouter({
-      config: () => store.current(),
-      tiers: () => currentTiers,
+      snapshot: () => {
+        const snapshot = store.snapshot();
+        return { ...snapshot, tiers: tiersFor(snapshot.config) };
+      },
+      stateStore,
+      confirm: confirmation.confirm,
+      cancelForm: confirmation.cancel,
+      emit: () => {},
       ledger,
       log,
       askJev: (input) =>
@@ -115,14 +140,16 @@ export default Plugin.define({
           },
           input,
         ),
-      readTurns: async (sessionID) => {
-        const messages = await ctx.session.context({ sessionID } as never);
-        const turns = (messages as any[])
-          .filter((message) => message?.type === "user" || message?.type === "assistant")
-          .map((message) => ({
-            role: message.type === "user" ? ("user" as const) : ("assistant" as const),
-            text: textOf(message),
-          }))
+      readTurns: async (sessionID, signal) => {
+        signal?.throwIfAborted();
+        const result: unknown = await ctx.session.context({ sessionID });
+        signal?.throwIfAborted();
+        const messages: unknown[] = Array.isArray(result) ? result : typeof result === "object" && result !== null && "messages" in result && Array.isArray(result.messages) ? result.messages : [];
+        const turns = messages
+          .flatMap<Turn>((message) => {
+            if (typeof message !== "object" || message === null || !("type" in message) || (message.type !== "user" && message.type !== "assistant")) return [];
+            return [{ role: message.type, text: textOf(message as Record<string, unknown>) }];
+          })
           .filter((turn) => turn.text.length > 0);
         let lastUser = turns.length - 1;
         while (lastUser >= 0 && turns[lastUser].role !== "user") lastUser -= 1;
@@ -282,6 +309,7 @@ export default Plugin.define({
 
     return async () => {
       controller.abort();
+      await confirmation.dispose();
       await registration.dispose();
     };
   },

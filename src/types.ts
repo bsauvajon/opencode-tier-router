@@ -86,6 +86,15 @@ export interface RoutingSnapshot {
   routingAllowed: boolean;
 }
 
+export interface RoutingEvent {
+  sessionID: string;
+  turn: number;
+  status: "selected" | "simulated" | "rejected" | "error";
+  from?: AppliedTier;
+  to: AppliedTier;
+  reason: string;
+}
+
 export interface StoredTransition {
   id: string;
   from: AppliedTier;
