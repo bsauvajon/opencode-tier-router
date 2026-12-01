@@ -122,3 +122,37 @@ test("rapporte l'erreur du classifieur sans lever", async () => {
   expect(seen.length).toBe(2);
   expect(seen[0]).toContain("jev-1.14");
 });
+
+test("arrêt du classifieur transmet le signal et n'essaie jamais le modèle de repli", async () => {
+  const controller = new AbortController();
+  let calls = 0;
+  let received: AbortSignal | undefined;
+  const operation = (askJev as any)(
+    { config: parseConfig({}).config, decisions: async (_input: unknown, signal: AbortSignal) => {
+      calls++;
+      received = signal;
+      controller.abort();
+      throw new Error("model not found");
+    } },
+    { signals: { promptText: "implémente le endpoint", contextTokens: 0, lastCachedTokens: 0, recentErrors: 0 }, turns: [], spendTodayUsd: 0 },
+    controller.signal,
+  );
+  await operation;
+  expect(calls).toBe(1);
+  expect(received).toBe(controller.signal);
+});
+
+test("arrêt immédiat avant exécution ne lance aucune décision", async () => {
+  const controller = new AbortController();
+  let calls = 0;
+  const operation = askJev({
+    config: parseConfig({}).config,
+    decisions: async () => { calls++; return { answers: [] }; },
+  }, {
+    signals: { promptText: "implémente le endpoint", contextTokens: 0, lastCachedTokens: 0, recentErrors: 0 },
+    turns: [], spendTodayUsd: 0,
+  }, controller.signal);
+  controller.abort();
+  await operation;
+  expect(calls).toBe(0);
+});

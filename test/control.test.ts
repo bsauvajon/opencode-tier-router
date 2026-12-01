@@ -53,3 +53,21 @@ test("forcer un palier connu le transmet au routeur", async () => {
   } as any);
   expect(r.status("ses_1")?.tier.name).toBe("max");
 });
+
+test("outil attend la persistance et décrit une demande, pas une application", async () => {
+  const r = router();
+  let release!: () => void;
+  let done = false;
+  let answered = false;
+  r.setForced = async () => { await new Promise<void>((resolve) => { release = resolve; }); done = true; };
+  const c = createControl({ router: r, config: parseConfig({}).config, notify: async () => {} });
+  const operation = c.tool.execute({ tier: "max" }, { sessionID: "ses_wait" });
+  void operation.then(() => { answered = true; });
+  await Promise.resolve();
+  expect(done).toBe(false);
+  expect(answered).toBe(false);
+  release();
+  const result = await operation;
+  expect(done).toBe(true);
+  expect(result.content).toMatch(/request|requested|enregistr/i);
+});

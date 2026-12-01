@@ -65,14 +65,14 @@ export function createControl(deps: ControlDeps): Control {
       },
       async execute({ tier }, context) {
         if (tier === null) {
-          deps.router.setForced(context.sessionID, null);
+          await deps.router.setForced(context.sessionID, null);
           return { content: "tier override released" };
         }
         if (!known().includes(tier)) {
           throw new Error(`tier-router: unknown tier ${tier}; known tiers: ${known().join(", ")}`);
         }
-        deps.router.setForced(context.sessionID, tier);
-        return { content: `tier override set to ${tier} for this session` };
+        await deps.router.setForced(context.sessionID, tier);
+        return { content: `tier override requested: ${tier} for this session` };
       },
     },
   };
