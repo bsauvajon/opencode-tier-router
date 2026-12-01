@@ -198,8 +198,52 @@ test("pending and form ID precede confirmation; applying precedes selection chec
   expect(h.events.at(-1)?.status).toBe("selected");
 });
 
+test("timeout acceptance is logged as proposal, decision and selection only after the durable checkpoint", async () => {
+  const h = fixture();
+  const timeline: Array<Record<string, unknown>> = [];
+  h.deps.log = (entry) => { timeline.push(entry); };
+  h.deps.stateStore = { ...h.store, save: async (id, value, signal) => {
+    await h.store.save(id, value, signal);
+    if (value.version === 1 && value.applied.name === "pro" && !value.transition) timeline.push({ phase: "checkpoint" });
+  } };
+  h.deps.confirm = async (_proposal, context) => { await context.recordFormID("frm_test"); return { kind: "accepted", via: "timeout" }; };
+  await createRouter(h.deps).onModelResolve(request("log-timeout"));
+  const phases = timeline.filter((entry) => ["proposal", "decision", "checkpoint", "selected"].includes(String(entry.phase)));
+  expect(phases.map((entry) => entry.phase)).toEqual(["proposal", "decision", "checkpoint", "selected"]);
+  expect(phases[1]).toMatchObject({ outcome: "accepted", via: "timeout" });
+  expect(phases[0].proposalID).toBeString();
+  expect(phases[1].proposalID).toBe(phases[0].proposalID);
+  expect(phases[3].proposalID).toBe(phases[0].proposalID);
+  expect(JSON.stringify(timeline)).not.toContain("implémente le endpoint");
+});
+
+for (const result of [{ kind: "accepted", via: "reply" }, { kind: "rejected" }, { kind: "error", code: "offline" }] as const) {
+  test(`confirmation ${result.kind} is recorded distinctly`, async () => {
+    const h = fixture(); const logs: Record<string, unknown>[] = [];
+    h.deps.log = (line) => { logs.push(line); };
+    h.deps.confirm = async () => result;
+    await createRouter(h.deps).onModelResolve(request(`log-${result.kind}`));
+    const proposal = logs.find((line) => line.phase === "proposal");
+    const decision = logs.find((line) => line.phase === "decision");
+    expect(proposal?.proposalID).toBeString();
+    expect(decision).toMatchObject({ proposalID: proposal?.proposalID, outcome: result.kind, ...(result.kind === "accepted" ? { via: "reply" } : {}) });
+    expect(logs.some((line) => line.phase === "selected")).toBe(result.kind === "accepted");
+  });
+}
+
+test("routing errors do not put arbitrary exception text in phase logs", async () => {
+  const h = fixture(); const logs: Record<string, unknown>[] = [];
+  h.deps.log = (line) => { logs.push(line); };
+  h.deps.readTurns = async () => { throw new Error("PROMPT_SECRET_123"); };
+  await createRouter(h.deps).onModelResolve(request("log-secret"));
+  expect(logs.some((line) => line.phase === "error")).toBe(true);
+  expect(JSON.stringify(logs)).not.toContain("PROMPT_SECRET_123");
+});
+
 test("failed final checkpoint leaves applying and blocks subsequent selection", async () => {
   const h = fixture();
+  const logs: Record<string, unknown>[] = [];
+  h.deps.log = (line) => { logs.push(line); };
   h.deps.stateStore = { ...h.store, save: async (id, value, signal) => {
     if (value.version === 1 && value.applied.name === "pro") throw new Error("final checkpoint failed");
     await h.store.save(id, value, signal);
@@ -208,6 +252,7 @@ test("failed final checkpoint leaves applying and blocks subsequent selection", 
   await router.onModelResolve(request("failed-final"));
   expect(await h.store.load("failed-final")).toMatchObject({ applied: { name: "quick" }, transition: { phase: "applying" } });
   expect(h.events.some((event) => event.status === "selected")).toBe(false);
+  expect(logs.some((line) => line.phase === "selected")).toBe(false);
   expect(router.status("failed-final")).toBeUndefined();
   const retry = request("failed-final");
   await router.onModelResolve(retry);
