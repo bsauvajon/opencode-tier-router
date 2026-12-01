@@ -153,7 +153,8 @@ sélection et les changements, avec palier, modèle, variant et raison disponibl
 Ils indiquent ce que **Tier Router a sélectionné** dans son hook de résolution :
 cela ne prouve ni l'exécution ni le modèle final après d'autres hooks ou plugins.
 `session.step.started` indique, lui, le modèle observé pour la comptabilité de
-l'étape ; il ne confirme pas la sélection du routeur. L'app web autonome ne reçoit
+l'étape ; il ne confirme pas la sélection du routeur. Une simulation shadow
+inchangée n'est pas annoncée plusieurs fois. L'app web autonome ne reçoit
 ni toast informatif ni résumé conversationnel automatique. En mode confirmation,
 le formulaire natif reste disponible dans les clients OpenCode qui prennent en
 charge les formulaires, y compris le web.
@@ -185,10 +186,15 @@ une intégration explicite de l'application, non fournie par ce plugin.
 
 ## Journal
 
-Une ligne JSON par décision, sans contenu de prompt ni sortie d'outil :
+Des lignes JSON de métadonnées distinguent propositions, décisions et sélections.
+Un `proposalID` relie une proposition à sa décision, dont `outcome` indique
+acceptation, refus ou erreur ; une acceptation indique sa provenance `reply`,
+`timeout` ou `automatic`. Une sélection n'est journalisée qu'après réussite de
+son checkpoint durable. Les entrées ne contiennent ni prompt, ni sortie d'outil,
+ni secret :
 
 ```json
-{"at":"2026-11-29T13:24:31.703Z","sessionID":"ses_…","kind":"primary","source":"jev","tier":"pro","model":"qwen4-max","variant":"high","spendTodayUsd":0.0123,"confidence":0.41,"classifier":"jev"}
+{"at":"2026-11-29T13:24:31.703Z","sessionID":"ses_…","kind":"primary","source":"jev","phase":"selected","proposalID":"…","tier":"pro","model":"qwen4-max","variant":"high","spendTodayUsd":0.0123,"confidence":0.41,"classifier":"jev"}
 ```
 
 `source` vaut `jev`, `jev-held`, `heuristic`, `sticky`, `tiny`, `cheap`, `capacity`, `budget`,
@@ -233,7 +239,15 @@ Conséquence : le budget reste une **estimation**, pas une facture.
   durable `applying` et le checkpoint final de sélection peut laisser un état
   `applying` ambigu qui bloque les transitions suivantes. Aucune réparation
   automatique n'est fournie. À la reprise, un état durable `selected` valide fait
-  autorité ; il ne prouve toujours pas l'exécution.
+  autorité ; il ne prouve toujours pas l'exécution. Si l'état `applying` ambigu
+  contient un identifiant de formulaire, la reprise tente son annulation ciblée au
+  mieux, sans effacer l'état ni débloquer la transition.
+- Si l'identité sélectionnée d'une session manque dans la configuration courante,
+  le routeur ne lui substitue pas un autre palier et n'efface pas l'identité
+  enregistrée. Il journalise une seule fois le diagnostic de métadonnées
+  `identity_missing` tant que la situation persiste ; après chargement de la
+  session, `/tier-router` indique que l'identité est indisponible au lieu
+  d'affirmer qu'aucune requête n'a été routée.
 - L'écran de réglages utilise l'API GUI expérimentale (`./gui-experimental`) : un renommage peut casser la page jusqu'à mise à jour du plugin.
 - `experimental.model.resolve` et `experimental.generate.decisions` sont marqués
   expérimentaux : une évolution d'OpenCode peut casser l'intégration.

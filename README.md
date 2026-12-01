@@ -151,7 +151,8 @@ changes, including tier, model, variant and the available reason. They state wha
 **Tier Router selected** in its resolution hook: this does not prove execution
 or the final model after later hooks or plugins. `session.step.started` instead
 reports the model observed for step accounting; it does not confirm the router's
-selection. The standalone web app receives no informational toast or automatic
+selection. An unchanged shadow simulation is not announced repeatedly. The
+standalone web app receives no informational toast or automatic
 conversational summary. In confirmation mode, the native form remains available
 in OpenCode clients that support forms, including web.
 
@@ -181,10 +182,14 @@ explicit application integration, which this plugin does not provide.
 
 ## Log
 
-One JSON line per decision, with no prompt content and no tool output:
+Metadata-only JSON lines distinguish proposals, decisions and selections. A
+`proposalID` correlates a proposal with its decision, whose `outcome` records
+acceptance, refusal or error; an acceptance records `reply`, `timeout` or
+`automatic` as its provenance. A selection is logged only after its durable
+checkpoint succeeds. Entries contain no prompt, tool output or secret:
 
 ```json
-{"at":"2026-11-29T13:24:31.703Z","sessionID":"ses_…","kind":"primary","source":"jev","tier":"pro","model":"qwen4-max","variant":"high","spendTodayUsd":0.0123,"confidence":0.41,"classifier":"jev"}
+{"at":"2026-11-29T13:24:31.703Z","sessionID":"ses_…","kind":"primary","source":"jev","phase":"selected","proposalID":"…","tier":"pro","model":"qwen4-max","variant":"high","spendTodayUsd":0.0123,"confidence":0.41,"classifier":"jev"}
 ```
 
 `source` is one of `jev`, `jev-held`, `heuristic`, `sticky`, `tiny`, `cheap`,
@@ -230,7 +235,14 @@ As a result the budget remains an **estimate**, not an invoice.
   `applying` checkpoint and the final selection checkpoint can leave an ambiguous
   `applying` state that blocks subsequent transitions. No automatic repair is
   provided. On recovery, a valid durable `selected` state remains authoritative;
-  it still does not prove execution.
+  it still does not prove execution. If an ambiguous `applying` state contains a
+  form ID, recovery attempts targeted cancellation on a best-effort basis without
+  clearing the state or unblocking the transition.
+- If a session's selected identity is missing from the current configuration,
+  the router does not substitute another tier or erase the saved identity. It
+  logs an `identity_missing` metadata diagnostic once while the condition
+  persists; after the session is loaded, `/tier-router` reports the unavailable
+  identity instead of claiming there was no routed request.
 - The settings screen uses the experimental GUI plugin API (`./gui-experimental`); a rename there can break the page until the plugin is updated.
 - `experimental.model.resolve` and `experimental.generate.decisions` are marked
   experimental: an OpenCode change can break the integration.
