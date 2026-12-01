@@ -183,10 +183,12 @@ export default Plugin.define({
           if (data.status === "selected") {
             if (!data.from && selected.get(data.sessionID) === to) return;
             selected.set(data.sessionID, to);
+            simulated.delete(data.sessionID);
           }
-          if (data.status === "simulated" && !data.from) {
-            if (simulated.get(data.sessionID) === to) return;
-            simulated.set(data.sessionID, to);
+          if (data.status === "simulated") {
+            const change = JSON.stringify([data.from ? identity(data.from) : null, to]);
+            if (simulated.get(data.sessionID) === change) return;
+            simulated.set(data.sessionID, change);
           }
           const transition = `${data.from ? `${describe(data.from)} → ` : ""}${describe(data.to)}`;
           const title = data.status === "selected" ? `Tier Router a sélectionné ${transition} : ${data.reason}`

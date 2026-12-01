@@ -217,12 +217,22 @@ for (const kind of ["Desktop", "TUI"] as const) {
     } finally { await f.stop(); }
   });
 
-  test(`${kind}: distinct explicit simulations are not suppressed`, async () => {
+  test(`${kind}: unchanged simulations deduplicate across navigation and reconnect without hiding changes`, async () => {
     const f = await setup();
     try {
       const simulation = { ...changed, status: "simulated" };
       f.first.emit(event("simulation-one", simulation)); f.first.emit(event("simulation-two", simulation));
+      expect(f.toasts).toHaveLength(1);
+      f.session("ses_other"); f.first.emit(event("hidden", simulation)); f.session("ses_1");
+      f.first.emit(event("simulation-three", simulation));
+      f.disconnect(); f.reconnect(); f.second.emit(event("simulation-four", simulation));
+      expect(f.toasts).toHaveLength(1);
+      f.second.emit(event("simulation-change", { ...simulation, to: { ...pro, variant: "max" } }));
       expect(f.toasts).toHaveLength(2);
+      f.second.emit(event("real-transition", changed));
+      expect(f.toasts).toHaveLength(3);
+      f.second.emit(event("simulation-after-selection", { ...simulation, to: { ...pro, variant: "max" } }));
+      expect(f.toasts).toHaveLength(4);
     } finally { await f.stop(); }
   });
 }
