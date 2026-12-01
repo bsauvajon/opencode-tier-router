@@ -191,7 +191,8 @@ export default Plugin.define({
             simulated.set(data.sessionID, change);
           }
           const transition = `${data.from ? `${describe(data.from)} → ` : ""}${describe(data.to)}`;
-          const title = data.status === "selected" ? `Tier Router a sélectionné ${transition} : ${data.reason}`
+          const title = data.status === "error" && data.reason === "selection_ambiguous" ? "Tier Router : état de sélection ambigu après une erreur ; le modèle final est inconnu."
+            : data.status === "selected" ? `Tier Router a sélectionné ${transition} : ${data.reason}`
             : data.status === "simulated" ? `Simulation : Tier Router aurait sélectionné ${transition} : ${data.reason}`
             : `Tier Router a conservé ${data.from ? describe(data.from) : "le palier courant"} ; ${data.status === "rejected" ? "changement refusé" : "erreur"} vers ${describe(data.to)} : ${data.reason}`;
           ctx.toast.show({ title, variant: data.status === "error" ? "error" : "default" });

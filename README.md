@@ -239,6 +239,10 @@ As a result the budget remains an **estimate**, not an invoice.
   form ID, recovery attempts targeted cancellation on a best-effort basis without
   clearing the state or unblocking the transition. While blocked, prompt turns do
   not change that saved state and force requests are rejected.
+- An error after the router mutates a model is reported as an ambiguous selection,
+  not as proof that the previous tier was retained. A valid durable `selected`
+  checkpoint remains authoritative on recovery even if its write reported an
+  error and restoring `applying` also failed.
 - If a session's selected identity is missing from the current configuration,
   the router does not substitute another tier or erase the saved identity. It
   logs an `identity_missing` metadata diagnostic once while the condition

@@ -180,6 +180,7 @@ export function createRouter(deps: RouterDeps): Router {
       let classifier: "jev" | "heuristic" | undefined;
       let confidence: number | undefined;
       let initial = false;
+      let modelMutated = false;
       let capturedTurn = 0;
       let capturedForce: string | undefined;
       let capturedMode: Mode = "off";
@@ -399,6 +400,7 @@ export function createRouter(deps: RouterDeps): Router {
           const afterApplying = deps.snapshot();
           if (active.get(sessionID) !== controller || afterApplying.revision !== captured.revision || !afterApplying.routingAllowed || afterApplying.config.mode !== "auto" || afterApplying.config.feedback !== capturedFeedback || indexOf(selected.from, afterApplying) < 0 || indexOf(selected.to, afterApplying) < 0) return;
           entry.runtime.index = candidateIndex;
+          modelMutated = true;
           serve(event, candidateIndex, sessionID, event.kind, source, captured, {}, true);
           const { transition: _transition, lastRejected: _lastRejected, ...rest } = applying;
           const saved: StoredSession = { ...rest, applied: selected.to, configRevision: captured.revision, ...(routed ? { lastRoutedTurn: capturedTurn } : {}) };
@@ -420,7 +422,7 @@ export function createRouter(deps: RouterDeps): Router {
       } catch (error) {
         if (!signal.aborted) {
           deps.log({ at: new Date(now()).toISOString(), sessionID, kind: event.kind, source: "error", phase: "error", outcome: "error", ...(proposal ? { proposalID: proposal.id } : {}), message: "routing operation failed" });
-          if (proposal) deps.emit({ sessionID, turn: capturedTurn, status: "error", from: proposal.from, to: proposal.to, reason: "storage_or_transport_error" });
+          if (proposal) deps.emit({ sessionID, turn: capturedTurn, status: "error", from: proposal.from, to: proposal.to, reason: modelMutated ? "selection_ambiguous" : "storage_or_transport_error" });
         }
       } finally {
         if (active.get(sessionID) === controller) active.delete(sessionID);

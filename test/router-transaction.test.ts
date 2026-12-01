@@ -332,6 +332,7 @@ test("failed final checkpoint leaves applying and blocks subsequent selection", 
   await router.onModelResolve(request("failed-final"));
   expect(await h.store.load("failed-final")).toMatchObject({ applied: { name: "quick" }, transition: { phase: "applying" } });
   expect(h.events.some((event) => event.status === "selected")).toBe(false);
+  expect(h.events).toContainEqual(expect.objectContaining({ status: "error", reason: "selection_ambiguous" }));
   expect(logs.some((line) => line.phase === "selected")).toBe(false);
   expect(router.status("failed-final")).toBeUndefined();
   const retry = request("failed-final");
@@ -352,6 +353,23 @@ test("uncertain final write restores applying even when storage committed before
   const retry = request("uncertain");
   await createRouter(h.deps).onModelResolve(retry);
   expect(retry.model.id).toBe("auto");
+});
+
+test("an ambiguous error does not override a valid selected checkpoint after restart", async () => {
+  const h = fixture(); let finalCommitted = false;
+  h.deps.stateStore = { ...h.store, save: async (id, value, signal) => {
+    if (finalCommitted && value.version === 1 && value.transition?.phase === "applying") throw new Error("restore failed");
+    await h.store.save(id, value, signal);
+    if (value.version === 1 && value.applied.name === "pro" && !value.transition) { finalCommitted = true; throw new Error("response lost"); }
+  } };
+  await createRouter(h.deps).onModelResolve(request("committed-selected"));
+  expect(h.events).toContainEqual(expect.objectContaining({ status: "error", reason: "selection_ambiguous" }));
+  expect(await h.store.load("committed-selected")).toMatchObject({ applied: { name: "pro" } });
+  expect((await h.store.load("committed-selected"))?.transition).toBeUndefined();
+  h.deps.stateStore = h.store;
+  const retry = request("committed-selected");
+  await createRouter(h.deps).onModelResolve(retry);
+  expect(retry.model.id).toBe("qwen4-max");
 });
 
 test("unchanged selection, off, shadow and unconfigured provider never ask", async () => {

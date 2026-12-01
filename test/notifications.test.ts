@@ -188,6 +188,16 @@ for (const kind of ["Desktop", "TUI"] as const) {
     } finally { await f.stop(); }
   });
 
+  test(`${kind}: a post-mutation error reports ambiguity, not preservation`, async () => {
+    const f = await setup();
+    try {
+      f.first.emit(event("ambiguous", { ...changed, status: "error", reason: "selection_ambiguous" }));
+      expect(f.toasts).toHaveLength(1);
+      expect(JSON.stringify(f.toasts[0]).toLowerCase()).toContain("ambigu");
+      expect(JSON.stringify(f.toasts[0]).toLowerCase()).not.toContain("conservé");
+    } finally { await f.stop(); }
+  });
+
   test(`${kind}: repeated initial choice and unchanged transition produce no duplicate`, async () => {
     const f = await setup();
     try {

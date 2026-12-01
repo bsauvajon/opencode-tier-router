@@ -243,6 +243,10 @@ Conséquence : le budget reste une **estimation**, pas une facture.
   contient un identifiant de formulaire, la reprise tente son annulation ciblée au
   mieux, sans effacer l'état ni débloquer la transition. Pendant le blocage, les
   tours de prompt ne modifient pas cet état et les demandes de forçage sont refusées.
+- Une erreur après mutation du modèle par le routeur est signalée comme une
+  sélection ambiguë, sans prétendre que le palier précédent a été conservé. Un
+  checkpoint durable `selected` valide fait autorité à la reprise, même si son
+  écriture a signalé une erreur et que la restauration d'`applying` a aussi échoué.
 - Si l'identité sélectionnée d'une session manque dans la configuration courante,
   le routeur ne lui substitue pas un autre palier et n'efface pas l'identité
   enregistrée. Il journalise une seule fois le diagnostic de métadonnées
