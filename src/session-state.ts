@@ -26,22 +26,25 @@ const transition = (value: unknown): value is StoredTransition =>
   (value.formID === undefined || text(value.formID));
 
 function validated(value: unknown): StoredSession {
-  if (!objectWithKeys(value, ["version", "applied", "configRevision", "turn", "forcedTier", "lastRoutedTurn", "transition", "lastRejected"]) ||
+  if (!objectWithKeys(value, ["version", "applied", "configRevision", "turn", "forcedTier", "lastRoutedTurn", "transition", "lastRejected", "rejections"]) ||
       !((value.version === 1 && tier(value.applied)) || (value.version === 2 && value.applied === null && value.transition === undefined && value.lastRoutedTurn === undefined)) ||
       !count(value.configRevision) || !count(value.turn) ||
       (value.forcedTier !== undefined && !text(value.forcedTier)) ||
       (value.lastRoutedTurn !== undefined && !count(value.lastRoutedTurn)) ||
       (value.transition !== undefined && !transition(value.transition)) ||
-      (value.lastRejected !== undefined && (!objectWithKeys(value.lastRejected, ["turn", "configRevision", "configFingerprint", "from", "to"]) || !count(value.lastRejected.turn) || !((count(value.lastRejected.configRevision) && value.lastRejected.configFingerprint === undefined) || (value.lastRejected.configRevision === undefined && typeof value.lastRejected.configFingerprint === "string" && /^[a-f0-9]{64}$/.test(value.lastRejected.configFingerprint))) || !tier(value.lastRejected.from) || !tier(value.lastRejected.to)))) {
+      (value.lastRejected !== undefined && (!objectWithKeys(value.lastRejected, ["turn", "configRevision", "configFingerprint", "from", "to"]) || !count(value.lastRejected.turn) || !((count(value.lastRejected.configRevision) && value.lastRejected.configFingerprint === undefined) || (value.lastRejected.configRevision === undefined && typeof value.lastRejected.configFingerprint === "string" && /^[a-f0-9]{64}$/.test(value.lastRejected.configFingerprint))) || !tier(value.lastRejected.from) || !tier(value.lastRejected.to))) ||
+      (value.rejections !== undefined && (!objectWithKeys(value.rejections, ["turn", "configFingerprint", "entries"]) || !count(value.rejections.turn) || typeof value.rejections.configFingerprint !== "string" || !/^[a-f0-9]{64}$/.test(value.rejections.configFingerprint) || !Array.isArray(value.rejections.entries) || value.rejections.entries.length === 0 || !value.rejections.entries.every((entry: unknown) => objectWithKeys(entry, ["from", "to"]) && tier(entry.from) && tier(entry.to))))) {
     throw new TypeError("Invalid stored session");
   }
   const copyTier = ({ name, providerID, model, variant }: AppliedTier): AppliedTier => ({ name, providerID, model, variant });
   const saved = value as unknown as StoredSession;
   const lastRejected = saved.lastRejected && { ...saved.lastRejected, from: copyTier(saved.lastRejected.from), to: copyTier(saved.lastRejected.to) };
+  const rejections = saved.rejections && { ...saved.rejections, entries: saved.rejections.entries.map(({ from, to }) => ({ from: copyTier(from), to: copyTier(to) })) };
   if (saved.version === 2) return {
     version: 2, applied: null, configRevision: saved.configRevision, turn: saved.turn,
     ...(saved.forcedTier === undefined ? {} : { forcedTier: saved.forcedTier }),
     ...(lastRejected === undefined ? {} : { lastRejected }),
+    ...(rejections === undefined ? {} : { rejections }),
   };
   return {
     version: 1,
@@ -51,6 +54,7 @@ function validated(value: unknown): StoredSession {
     ...(saved.forcedTier === undefined ? {} : { forcedTier: saved.forcedTier }),
     ...(saved.lastRoutedTurn === undefined ? {} : { lastRoutedTurn: saved.lastRoutedTurn }),
     ...(lastRejected === undefined ? {} : { lastRejected }),
+    ...(rejections === undefined ? {} : { rejections }),
     ...(saved.transition === undefined ? {} : {
       transition: {
         id: saved.transition.id,

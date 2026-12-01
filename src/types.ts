@@ -112,6 +112,7 @@ interface StoredSessionBase {
     | { configFingerprint: string; configRevision?: never }
     | { configRevision: number; configFingerprint?: never }
   );
+  rejections?: { turn: number; configFingerprint: string; entries: Array<{ from: AppliedTier; to: AppliedTier }> };
 }
 
 export type StoredSession = StoredSessionBase & (

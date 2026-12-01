@@ -80,6 +80,9 @@ test.each([
   { ...state, lastRejected: { turn: 3, configRevision: 7, from: applied, to: next, prompt: "private" } },
   { ...state, lastRejected: { turn: 3, configFingerprint: "bad", from: applied, to: next } },
   { ...state, lastRejected: { turn: 3, configRevision: 7, configFingerprint: "a".repeat(64), from: applied, to: next } },
+  { ...state, rejections: { turn: 3, configFingerprint: "a".repeat(64), entries: [{ from: applied, to: next, prompt: "private" }] } },
+  { ...state, rejections: { turn: 3, configFingerprint: "bad", entries: [{ from: applied, to: next }] } },
+  { ...state, rejections: { turn: 3, configFingerprint: "a".repeat(64), entries: [] } },
   { ...state, prompt: "private" },
 ])("record invalide rejeté en lecture et écriture: %j", async (invalid) => {
   let written = false;

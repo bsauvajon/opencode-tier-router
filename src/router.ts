@@ -232,6 +232,19 @@ export function createRouter(deps: RouterDeps): Router {
           }
           const state = entry.runtime;
           if (!entry.identity || !entry.stored.applied || entry.stored.transition?.phase === "applying") return;
+          const previousRejections = entry.stored.rejections;
+          const previousRejection = entry.stored.lastRejected;
+          const staleRejections = previousRejections && (previousRejections.turn !== state.turn || previousRejections.configFingerprint !== configFingerprint);
+          const staleRejection = previousRejection && (previousRejection.turn !== state.turn || previousRejection.configFingerprint !== configFingerprint);
+          if (staleRejections || staleRejection) {
+            const { rejections, lastRejected, ...rest } = entry.stored;
+            const saved: StoredSession = { ...rest, ...(!staleRejections && rejections ? { rejections } : {}), ...(!staleRejection && lastRejected ? { lastRejected } : {}) };
+            await save(sessionID, saved, signal);
+            signal.throwIfAborted();
+            current = deps.snapshot();
+            if (current.revision !== snapshot.revision || !current.routingAllowed || current.config.mode !== capturedMode || current.config.feedback !== capturedFeedback) { states.delete(sessionID); return; }
+            entry.stored = saved;
+          }
           state.index = indexOf(entry.identity, snapshot);
           if (entry.identity.providerID !== event.model.providerID) return;
           capturedTurn = state.turn;
@@ -307,7 +320,8 @@ export function createRouter(deps: RouterDeps): Router {
             return;
           }
           const rejected = entry.stored.lastRejected;
-          if (config.feedback === "confirmation" && rejected && rejected.turn === state.turn && rejected.configFingerprint === configFingerprint && equal(rejected.from, from) && equal(rejected.to, to)) {
+          const rejections = entry.stored.rejections;
+          if (config.feedback === "confirmation" && ((rejected && rejected.turn === state.turn && rejected.configFingerprint === configFingerprint && equal(rejected.from, from) && equal(rejected.to, to)) || (rejections && rejections.turn === state.turn && rejections.configFingerprint === configFingerprint && rejections.entries.some((item) => equal(item.from, from) && equal(item.to, to))))) {
             serve(event, state.index, sessionID, event.kind, "rejected", snapshot, { phase: "retained", outcome: "rejected" });
             return;
           }
@@ -361,7 +375,11 @@ export function createRouter(deps: RouterDeps): Router {
           }
           if (result.kind === "rejected") {
             const { transition: _transition, ...rest } = entry.stored;
-            const saved: StoredSession = { ...rest, lastRejected: { turn: capturedTurn, configFingerprint, from: selected.from, to: selected.to } };
+            const entries = [...(rest.rejections?.turn === capturedTurn && rest.rejections.configFingerprint === configFingerprint ? rest.rejections.entries : [])];
+            const previous = rest.lastRejected;
+            if (previous?.turn === capturedTurn && previous.configFingerprint === configFingerprint && !entries.some((item) => equal(item.from, previous.from) && equal(item.to, previous.to))) entries.push({ from: previous.from, to: previous.to });
+            entries.push({ from: selected.from, to: selected.to });
+            const saved: StoredSession = { ...rest, lastRejected: { turn: capturedTurn, configFingerprint, from: selected.from, to: selected.to }, rejections: { turn: capturedTurn, configFingerprint, entries } };
             await save(sessionID, saved, signal);
             if (signal.aborted) states.delete(sessionID);
             signal.throwIfAborted();
@@ -418,7 +436,8 @@ export function createRouter(deps: RouterDeps): Router {
         if (blocked.has(event.sessionID) || entry.stored.transition?.phase === "applying") return;
         await clearPending(event.sessionID, entry, context?.signal);
         context?.signal.throwIfAborted();
-        const saved = { ...entry.stored, turn: entry.stored.turn + 1 };
+        const { lastRejected: _lastRejected, rejections: _rejections, ...rest } = entry.stored;
+        const saved = { ...rest, turn: entry.stored.turn + 1 };
         await save(event.sessionID, saved, context?.signal);
         if (context?.signal.aborted) states.delete(event.sessionID);
         context?.signal.throwIfAborted();

@@ -199,6 +199,42 @@ test("refusal survives config store restart but changed config, turn or target p
   }
 });
 
+test("all refused targets survive restart and are cleared when the turn or configuration changes", async () => {
+  const h = fixture(); let index = 3;
+  const proposals: string[] = [];
+  h.deps.askJev = async () => ({ index, kind: "chat", confidence: 1, costUsd: 0 });
+  h.deps.confirm = async (proposal) => { proposals.push(proposal.to.name); return { kind: "rejected" }; };
+  await createRouter(h.deps).onModelResolve(request("multi-refusal"));
+  index = 5; await createRouter(h.deps).onModelResolve(request("multi-refusal"));
+  index = 3; await createRouter(h.deps).onModelResolve(request("multi-refusal"));
+  expect(proposals).toEqual(["pro", "max"]);
+  expect((await h.store.load("multi-refusal"))?.rejections?.entries.map((item) => item.to.name)).toEqual(["pro", "max"]);
+  await createRouter(h.deps).onPrompt({ sessionID: "multi-refusal" });
+  expect((await h.store.load("multi-refusal"))?.rejections).toBeUndefined();
+  await createRouter(h.deps).onModelResolve(request("multi-refusal"));
+  expect(proposals).toEqual(["pro", "max", "pro"]);
+  h.config.downgradeDelta += 1;
+  index = 0; await createRouter(h.deps).onModelResolve(request("multi-refusal"));
+  expect((await h.store.load("multi-refusal"))?.rejections).toBeUndefined();
+  index = 3;
+  await createRouter(h.deps).onModelResolve(request("multi-refusal"));
+  expect(proposals).toEqual(["pro", "max", "pro", "pro"]);
+  expect((await h.store.load("multi-refusal"))?.rejections?.entries.map((item) => item.to.name)).toEqual(["pro"]);
+});
+
+test("a fingerprint-based legacy refusal is retained when a second target is rejected", async () => {
+  const h = fixture(); let index = 3; const proposals: string[] = [];
+  h.deps.askJev = async () => ({ index, kind: "chat", confidence: 1, costUsd: 0 });
+  h.deps.confirm = async (proposal) => { proposals.push(proposal.to.name); return { kind: "rejected" }; };
+  await createRouter(h.deps).onModelResolve(request("legacy-multiple"));
+  const saved = (await h.store.load("legacy-multiple"))!;
+  const { rejections: _rejections, ...legacy } = saved;
+  await h.store.save("legacy-multiple", legacy);
+  index = 5; await createRouter(h.deps).onModelResolve(request("legacy-multiple"));
+  index = 3; await createRouter(h.deps).onModelResolve(request("legacy-multiple"));
+  expect(proposals).toEqual(["pro", "max"]);
+});
+
 test("legacy revision-based refusal cannot suppress a proposal after restart", async () => {
   const h = fixture();
   const from = { name: "quick", providerID: "opencode-go", model: "glm-5.3-flash", variant: "low" };
