@@ -21,7 +21,7 @@ if (!process.env.TIER_ROUTER_INTEGRATION_CHILD) {
     }
   });
 } else {
-  type RuntimeOptions = { invalid?: boolean; confirmation?: boolean; gate?: "get" | "set" | "classifier" | "context"; failGet?: boolean };
+  type RuntimeOptions = { invalid?: boolean; confirmation?: boolean; gate?: "get" | "set" | "classifier" | "context"; failGet?: boolean; missingSource?: boolean };
   const cancelled: string[] = [];
 
   async function setup(options: RuntimeOptions = {}) {
@@ -33,6 +33,7 @@ if (!process.env.TIER_ROUTER_INTEGRATION_CHILD) {
     const inputEvents = await Effect.runPromise(Queue.unbounded<any>());
     const hooks = new Map<string, (event: any) => Effect.Effect<void>>();
     const data = new Map<string, unknown>();
+    const aliases: Array<{ providerID: string; id: string; model: any }> = [];
     const emitted: any[] = [];
     const active = new Set<string>();
     let subscriptionStopped = false;
@@ -88,7 +89,13 @@ if (!process.env.TIER_ROUTER_INTEGRATION_CHILD) {
       options: {}, app: { version: "2.4.2" }, location: { directory: "/project" },
       model: {
         list: () => Effect.succeed({ data: models }),
-        transform: (fn: any) => register(Effect.sync(() => { fn({ get: () => models[0], update: () => {} }); return registration; })),
+        transform: (fn: any) => register(Effect.sync(() => { fn({
+          get: (providerID: string, modelID: string) => options.missingSource ? undefined : models.find((model) => model.providerID === providerID && model.modelID === modelID),
+          update: (providerID: string, id: string, update: (model: any) => void) => {
+            const model = { name: "old", limit: {}, capabilities: {}, variants: [{ id: "old" }] };
+            update(model); aliases.push({ providerID, id, model });
+          },
+        }); return registration; })),
       },
       storage: {
         get: (key: string) => options.failGet ? Effect.die(new Error("storage unavailable")) : options.gate === "get" ? Effect.tryPromise({ try: async (signal) => { await wait(signal); return data.get(key); }, catch: (error) => error }) : Effect.sync(() => data.get(key)),
@@ -108,11 +115,32 @@ if (!process.env.TIER_ROUTER_INTEGRATION_CHILD) {
     expect(typeof (plugin as any).effect).toBe("function");
     await Effect.runPromise(Effect.provideService((plugin as any).effect(ctx), Scope.Scope, scope));
     const run = (event: any, controller = new AbortController()) => Effect.runPromise(hooks.get("experimental.model.resolve")!(event), { signal: controller.signal }).catch(() => undefined);
-    return { data, emitted, rpc, hooks, inputEvents, gateEntered, active, subscription: () => ({ started: subscriptionStarted, stopped: subscriptionStopped }), signal: () => operationSignal, release: () => release(), run,
+    return { data, aliases, emitted, rpc, hooks, inputEvents, gateEntered, active, subscription: () => ({ started: subscriptionStarted, stopped: subscriptionStopped }), signal: () => operationSignal, release: () => release(), run,
       formCreated, formID: () => formID, lateReply: () => send({ id: "evt_reply", created: 1, type: "form.replied", location: { directory: "/project" }, data: { id: formID, sessionID: "ses_confirmation", answer: { decision: "accept" } } }), fireTimeout: () => timerCallback?.(),
       close: async () => { await Effect.runPromise(Scope.close(scope, Exit.void)); Service.discover = originalDiscover; globalThis.fetch = originalFetch; globalThis.setTimeout = originalTimeout; globalThis.clearTimeout = originalClearTimeout; }, configPath: CONFIG_PATH };
   }
   const event = (sessionID: string) => ({ sessionID, kind: "primary", model: { providerID: "opencode-go", id: "auto" } });
+
+  test("the plugin's registered transform configures the auto model from the source", async () => {
+    const f = await setup();
+    try {
+      expect(f.aliases).toEqual([{ providerID: "opencode-go", id: "auto", model: {
+        name: "Auto (tier router)", limit: { context: 1_000_000, output: 16_000 },
+        capabilities: { tools: true, input: ["text"], output: ["text"] }, variants: [],
+      } }]);
+      expect(f.hooks.has("experimental.model.resolve")).toBe(true);
+    } finally { await f.close(); }
+  });
+
+  test("the plugin does not install routing hooks when its source model is missing", async () => {
+    const f = await setup({ missingSource: true });
+    try {
+      expect(f.aliases).toEqual([]);
+      expect(f.hooks.has("experimental.model.resolve")).toBe(false);
+      const log = readFileSync(join(process.env.HOME!, ".local/share/opencode/tier-router/decisions.jsonl"), "utf8");
+      expect(log).toContain("source model not found");
+    } finally { await f.close(); }
+  });
 
   test("routing RPC declares session-scoped, bounded metadata", async () => {
     const { TierRouterRpc } = await import("../src/rpc");
