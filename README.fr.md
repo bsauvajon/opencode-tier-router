@@ -234,8 +234,10 @@ Conséquence : le budget reste une **estimation**, pas une facture.
 
 ## Limites connues
 
-- Un refus n'est pas redemandé au même tour pour la même configuration et la même
-  cible, même après redémarrage. Une interruption ou un crash entre le checkpoint
+- Les cibles refusées ne sont pas reproposées au même tour pour la même
+  configuration et la même origine, même après refus d'une autre cible ou après
+  redémarrage. Un nouveau tour ou une configuration modifiée efface ces refus.
+  Une interruption ou un crash entre le checkpoint
   durable `applying` et le checkpoint final de sélection peut laisser un état
   `applying` ambigu qui bloque les transitions suivantes. Aucune réparation
   automatique n'est fournie. À la reprise, un état durable `selected` valide fait

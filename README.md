@@ -230,8 +230,10 @@ As a result the budget remains an **estimate**, not an invoice.
 
 ## Known limitations
 
-- A refusal is not repeated in the same turn for the same configuration and
-  target, including after a restart. Interruption or a crash between the durable
+- Refused targets are not proposed again in the same turn for the same
+  configuration and origin, even after another target is refused or after a
+  restart. A new turn or changed configuration clears these refusals.
+  Interruption or a crash between the durable
   `applying` checkpoint and the final selection checkpoint can leave an ambiguous
   `applying` state that blocks subsequent transitions. No automatic repair is
   provided. On recovery, a valid durable `selected` state remains authoritative;
