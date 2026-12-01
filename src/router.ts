@@ -121,6 +121,8 @@ export function createRouter(deps: RouterDeps): Router {
     }
     const { transition: _transition, ...saved } = entry.stored;
     await save(sessionID, saved, signal);
+    if (signal?.aborted) states.delete(sessionID);
+    signal?.throwIfAborted();
     entry.stored = saved;
   };
 
@@ -190,14 +192,18 @@ export function createRouter(deps: RouterDeps): Router {
               ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
               : value)).digest("hex");
           const entry = await stateFor(sessionID, snapshot, signal);
+          signal.throwIfAborted();
           if (blocked.has(sessionID)) return;
           await clearPending(sessionID, entry, signal);
+          signal.throwIfAborted();
           if (entry.stored.version === 2) {
             const tier = tiers.find(({ tier }) => tier.name === config.fallbackTier)?.tier ?? (snapshot.sourceFallback ? tiers[0]?.tier : undefined);
             if (!tier) throw new Error("Fallback tier unavailable");
             const applied: AppliedTier = { name: tier.name, providerID: event.model.providerID, model: tier.model, variant: tier.variant };
             const saved: StoredSession = { ...entry.stored, version: 1, applied, configRevision: snapshot.revision };
             await save(sessionID, saved, signal);
+            if (signal.aborted) states.delete(sessionID);
+            signal.throwIfAborted();
             entry.stored = saved;
             entry.identity = applied;
             initial = true;
@@ -261,6 +267,8 @@ export function createRouter(deps: RouterDeps): Router {
             if (routed) {
               const saved: StoredSession = { ...entry.stored, lastRoutedTurn: state.turn };
               await save(sessionID, saved, signal);
+              if (signal.aborted) states.delete(sessionID);
+              signal.throwIfAborted();
               entry.stored = saved;
               state.lastRoutedTurn = state.turn;
             }
@@ -276,8 +284,11 @@ export function createRouter(deps: RouterDeps): Router {
           proposal = { id: crypto.randomUUID(), sessionID, from, to, reason: source };
           const pending: StoredSession = { ...entry.stored, transition: { id: proposal.id, from, to, phase: "pending" } };
           await save(sessionID, pending, signal);
+          if (signal.aborted) states.delete(sessionID);
+          signal.throwIfAborted();
           entry.stored = pending;
         });
+        signal.throwIfAborted();
         if (!proposal || !snapshot) return;
         const selected = proposal;
         const captured = snapshot;
@@ -289,8 +300,11 @@ export function createRouter(deps: RouterDeps): Router {
                 if (!entry || entry.stored.version !== 1 || entry.stored.transition?.id !== selected.id || entry.stored.transition.phase !== "pending") throw new Error("Stale proposal");
                 const saved: StoredSession = { ...entry.stored, transition: { ...entry.stored.transition, formID } };
                 await save(sessionID, saved, signal);
+                if (signal.aborted) states.delete(sessionID);
+                signal.throwIfAborted();
                 entry.stored = saved;
               });
+              signal.throwIfAborted();
             } })
           : { kind: "accepted", via: "reply" };
         await serial(sessionID, async () => {
@@ -310,6 +324,8 @@ export function createRouter(deps: RouterDeps): Router {
             const { transition: _transition, ...rest } = entry.stored;
             const saved: StoredSession = { ...rest, lastRejected: { turn: capturedTurn, configFingerprint, from: selected.from, to: selected.to } };
             await save(sessionID, saved, signal);
+            if (signal.aborted) states.delete(sessionID);
+            signal.throwIfAborted();
             entry.stored = saved;
             serve(event, entry.runtime.index, sessionID, event.kind, "rejected", captured);
             deps.emit({ sessionID, turn: capturedTurn, status: "rejected", from: selected.from, to: selected.to, reason: source });
@@ -318,8 +334,9 @@ export function createRouter(deps: RouterDeps): Router {
           const applying: StoredSession = { ...entry.stored, transition: { ...entry.stored.transition, phase: "applying" } };
           blocked.add(sessionID);
           await save(sessionID, applying, signal);
-          entry.stored = applying;
+          if (signal.aborted) states.delete(sessionID);
           signal.throwIfAborted();
+          entry.stored = applying;
           const afterApplying = deps.snapshot();
           if (active.get(sessionID) !== controller || afterApplying.revision !== captured.revision || !afterApplying.routingAllowed || afterApplying.config.mode !== "auto" || afterApplying.config.feedback !== captured.config.feedback || indexOf(selected.from, afterApplying) < 0 || indexOf(selected.to, afterApplying) < 0) return;
           entry.runtime.index = candidateIndex;
@@ -328,6 +345,8 @@ export function createRouter(deps: RouterDeps): Router {
           const saved: StoredSession = { ...rest, applied: selected.to, configRevision: captured.revision, ...(routed ? { lastRoutedTurn: capturedTurn } : {}) };
           try {
             await save(sessionID, saved, signal);
+            if (signal.aborted) states.delete(sessionID);
+            signal.throwIfAborted();
           } catch (error) {
             // A failed write may have committed; restore the conservative marker if storage permits.
             try { await deps.stateStore.save(sessionID, applying); } catch { /* remain blocked locally */ }
@@ -353,9 +372,13 @@ export function createRouter(deps: RouterDeps): Router {
       await serial(event.sessionID, async () => {
         const snapshot = deps.snapshot();
         const entry = await stateFor(event.sessionID, snapshot, context?.signal);
+        context?.signal.throwIfAborted();
         await clearPending(event.sessionID, entry, context?.signal);
+        context?.signal.throwIfAborted();
         const saved = { ...entry.stored, turn: entry.stored.turn + 1 };
         await save(event.sessionID, saved, context?.signal);
+        if (context?.signal.aborted) states.delete(event.sessionID);
+        context?.signal.throwIfAborted();
         entry.stored = saved;
         entry.runtime.turn = saved.turn;
       });
@@ -366,10 +389,14 @@ export function createRouter(deps: RouterDeps): Router {
       await serial(sessionID, async () => {
         const snapshot = deps.snapshot();
         const entry = await stateFor(sessionID, snapshot, signal);
+        signal?.throwIfAborted();
         await clearPending(sessionID, entry, signal);
+        signal?.throwIfAborted();
         const { forcedTier: _forcedTier, ...rest } = entry.stored;
         const saved = tier === null ? rest : { ...rest, forcedTier: tier };
         await save(sessionID, saved, signal);
+        if (signal?.aborted) states.delete(sessionID);
+        signal?.throwIfAborted();
         entry.stored = saved;
         entry.runtime.forcedTier = tier ?? undefined;
       });

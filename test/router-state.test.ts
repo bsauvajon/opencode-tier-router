@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRouter } from "../src/router";
 import { createSessionStateStore } from "../src/session-state";
@@ -309,7 +310,7 @@ test("legacy missing identity and deferred state with transition are rejected", 
 });
 
 test("actual plugin snapshot routes fresh session to synthetic source fallback", async () => {
-  const home = mkdtempSync(join(process.cwd(), ".superpowers/sdd/2026-11-30-live-routing-feedback/fallback-test-"));
+  const home = mkdtempSync(join(tmpdir(), "fallback-test-"));
   const script = `
     import plugin from './index.ts';
     const hooks = new Map(), values = new Map();

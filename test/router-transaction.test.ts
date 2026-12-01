@@ -29,6 +29,104 @@ function fixture() {
 }
 const request = (sessionID: string) => ({ sessionID, kind: "primary", model: { providerID: "opencode-go", id: "auto", variant: undefined as string | undefined } });
 
+for (const stage of ["unchanged", "rejected", "final"] as const) {
+  test(`abort between save and caller prevents late ${stage} effects`, async () => {
+    const h = fixture();
+    const controller = new AbortController();
+    let confirmations = 0;
+    if (stage === "unchanged") {
+      h.deps.askJev = async () => ({ index: 0, kind: "chat", confidence: 1, costUsd: 0 });
+    } else if (stage === "rejected") {
+      h.deps.confirm = async () => { confirmations++; return { kind: "rejected" }; };
+    }
+    h.deps.stateStore = { ...h.store, save: async (id, value, signal) => {
+      await h.store.save(id, value, signal);
+      const target = value.version === 1 && (stage === "unchanged"
+        ? value.lastRoutedTurn === 0 && !value.transition
+        : stage === "rejected" ? !!value.lastRejected : value.applied.name === "pro");
+      if (target) await new Promise<void>((resolve) => {
+        queueMicrotask(() => { resolve(); queueMicrotask(() => queueMicrotask(() => controller.abort())); });
+      });
+    } };
+    const router = createRouter(h.deps);
+    const event = request(stage);
+    await router.onModelResolve(event, { signal: controller.signal });
+    expect(controller.signal.aborted).toBe(true);
+    expect(event.model.id).toBe(stage === "final" ? "qwen4-max" : "auto");
+    expect(h.events).toEqual([]);
+    if (stage === "final") {
+      const retry = request(stage);
+      await router.onModelResolve(retry);
+      expect(retry.model.id).toBe("auto");
+    } else if (stage === "rejected") {
+      await router.onModelResolve(request(stage));
+      expect(confirmations).toBe(1);
+    }
+  });
+}
+
+for (const stage of ["initial", "pending", "form"] as const) {
+  test(`abort between save and caller prevents late ${stage} work`, async () => {
+    const h = fixture();
+    const controller = new AbortController();
+    let reads = 0, confirmations = 0, forms = 0;
+    const readTurns = h.deps.readTurns;
+    h.deps.readTurns = (...args) => { reads++; return readTurns(...args); };
+    h.deps.confirm = async (_proposal, context) => {
+      confirmations++;
+      await context.recordFormID("frm_test");
+      forms++;
+      return { kind: "accepted", via: "reply" };
+    };
+    h.deps.stateStore = { ...h.store, save: async (id, value, signal) => {
+      await h.store.save(id, value, signal);
+      const target = value.version === 1 && (stage === "initial"
+        ? !value.transition && value.lastRoutedTurn === undefined
+        : value.transition?.phase === "pending" && (stage === "form" ? !!value.transition.formID : !value.transition.formID));
+      if (target) await new Promise<void>((resolve) => {
+        queueMicrotask(() => { resolve(); queueMicrotask(() => queueMicrotask(() => controller.abort())); });
+      });
+    } };
+    const event = request(stage);
+    await createRouter(h.deps).onModelResolve(event, { signal: controller.signal });
+    expect(controller.signal.aborted).toBe(true);
+    expect(event.model.id).toBe("auto");
+    expect(h.events).toEqual([]);
+    expect(reads).toBe(stage === "initial" ? 0 : 1);
+    expect(confirmations).toBe(stage === "form" ? 1 : 0);
+    expect(forms).toBe(0);
+  });
+}
+
+for (const action of ["prompt", "force"] as const) {
+  test(`abort between save and caller prevents late ${action} memory update`, async () => {
+    const h = fixture();
+    const controller = new AbortController();
+    await h.store.save(action, { version: 1, applied: { name: "quick", providerID: "opencode-go", model: "glm-5.3-flash", variant: "low" }, configRevision: 0, turn: 0 });
+    h.deps.stateStore = { ...h.store, save: async (id, value, signal) => {
+      await h.store.save(id, value, signal);
+      await new Promise<void>((resolve) => {
+        queueMicrotask(() => { resolve(); queueMicrotask(() => queueMicrotask(() => controller.abort())); });
+      });
+    } };
+    const router = createRouter(h.deps);
+    const operation = action === "prompt"
+      ? router.onPrompt({ sessionID: action }, { signal: controller.signal })
+      : router.setForced(action, "max", controller.signal);
+    await expect(operation).rejects.toThrow();
+    expect(controller.signal.aborted).toBe(true);
+    if (action === "prompt") {
+      await router.onPrompt({ sessionID: action });
+      expect((await h.store.load(action))?.turn).toBe(2);
+    } else {
+      let proposed: Proposal | undefined;
+      h.deps.confirm = async (proposal) => { proposed = proposal; return { kind: "rejected" }; };
+      await router.onModelResolve(request(action));
+      expect(proposed?.to.name).toBe("max");
+    }
+  });
+}
+
 test("refusal survives config store restart but changed config, turn or target permits confirmation", async () => {
   const h = fixture();
   const dir = mkdtempSync("/tmp/opencode/routing-config-");

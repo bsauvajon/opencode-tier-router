@@ -5,6 +5,7 @@ import { createSessionStateStore } from "../src/session-state";
 import type { ConfirmResult, Proposal } from "../src/confirmation";
 import type { RoutingEvent, StoredSession } from "../src/types";
 import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const resolve = (sessionID: string, kind: string, id = "auto") => ({
@@ -314,7 +315,7 @@ test("arrêt pendant classification ignore résultat ou erreur tardive", async (
 });
 
 test("plugin libère le routeur quand un prompt interrompt un classifieur bloqué", async () => {
-  const home = mkdtempSync(join(process.cwd(), ".superpowers/sdd/2026-11-30-live-routing-feedback/abort-test-"));
+  const home = mkdtempSync(join(tmpdir(), "abort-test-"));
   const script = `
     import plugin from './index.ts';
     const hooks = new Map(), values = new Map();
