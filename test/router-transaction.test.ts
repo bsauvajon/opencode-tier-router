@@ -199,6 +199,28 @@ test("transport error and failed pending or form ID writes never select or count
   }
 });
 
+test("new prompt during confirmation error cleanup prevents stale model mutation and error event", async () => {
+  const h = fixture();
+  let releaseCleanup!: () => void;
+  let cleanupStarted!: () => void;
+  const started = new Promise<void>((resolve) => { cleanupStarted = resolve; });
+  const release = new Promise<void>((resolve) => { releaseCleanup = resolve; });
+  h.deps.cancelForm = async () => { cleanupStarted(); await release; };
+  h.deps.confirm = async (_proposal, context) => {
+    await context.recordFormID("frm_test");
+    return { kind: "error", code: "offline" };
+  };
+  const router = createRouter(h.deps);
+  const event = request("stale-error");
+  const resolving = router.onModelResolve(event);
+  await started;
+  const prompt = router.onPrompt({ sessionID: "stale-error" });
+  releaseCleanup();
+  await Promise.all([resolving, prompt]);
+  expect([event.model.id, h.events.map((item) => item.status)]).toEqual(["auto", []]);
+  expect(await h.store.load("stale-error")).toMatchObject({ turn: 1 });
+});
+
 test("aborting after durable applying leaves transition ambiguous and no selected event", async () => {
   const h = fixture();
   const controller = new AbortController();
