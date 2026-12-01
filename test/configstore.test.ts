@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseConfigObject } from "../src/config";
@@ -157,30 +157,31 @@ test("erreur de lecture autre que ENOENT interdit le routage", async () => {
   expect(store.errors.length).toBeGreaterThan(0);
 });
 
-test("snapshot recharge après réparation des droits sans changement de mtime", async () => {
+test("snapshot recharge après erreur EISDIR sans changement de mtime", async () => {
   const path = join(dir(), "config.json");
-  writeFileSync(path, '{"mode":"shadow"}');
+  const timestamp = 1_600_000_000;
+  mkdirSync(path);
+  utimesSync(path, timestamp, timestamp);
   const mtime = statSync(path).mtimeMs;
-  chmodSync(path, 0o000);
-  try {
-    const store = await openConfigStore({ path, options: {} });
-    const initial = store.snapshot();
-    expect(initial.routingAllowed).toBe(false);
-    expect(store.errors.join(" ")).toContain("EACCES");
-    expect(statSync(path).mtimeMs).toBe(mtime);
+  expect(mtime).toBe(timestamp * 1000);
 
-    chmodSync(path, 0o600);
-    expect(statSync(path).mtimeMs).toBe(mtime);
-    await Bun.sleep(1100);
-    const repaired = store.snapshot();
-    expect(repaired.routingAllowed).toBe(true);
-    expect(repaired.config.mode).toBe("shadow");
-    expect(repaired.revision).toBeGreaterThan(initial.revision);
-    expect(store.errors).toEqual([]);
-    expect(statSync(path).mtimeMs).toBe(mtime);
-  } finally {
-    chmodSync(path, 0o600);
-  }
+  const store = await openConfigStore({ path, options: {} });
+  const initial = store.snapshot();
+  expect(initial.routingAllowed).toBe(false);
+  expect(store.errors.join(" ")).toContain("EISDIR");
+  expect(statSync(path).mtimeMs).toBe(mtime);
+
+  rmdirSync(path);
+  writeFileSync(path, '{"mode":"shadow"}');
+  utimesSync(path, timestamp, timestamp);
+  expect(statSync(path).mtimeMs).toBe(mtime);
+  await Bun.sleep(1100);
+  const repaired = store.snapshot();
+  expect(repaired.routingAllowed).toBe(true);
+  expect(repaired.config.mode).toBe("shadow");
+  expect(repaired.revision).toBeGreaterThan(initial.revision);
+  expect(store.errors).toEqual([]);
+  expect(statSync(path).mtimeMs).toBe(mtime);
 });
 
 test("migration invalide ne crée pas de fichier et reste désactivée jusqu'à réparation", async () => {
