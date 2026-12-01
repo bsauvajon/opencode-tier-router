@@ -32,7 +32,7 @@ function validated(value: unknown): StoredSession {
       (value.forcedTier !== undefined && !text(value.forcedTier)) ||
       (value.lastRoutedTurn !== undefined && !count(value.lastRoutedTurn)) ||
       (value.transition !== undefined && !transition(value.transition)) ||
-      (value.lastRejected !== undefined && (!objectWithKeys(value.lastRejected, ["turn", "configRevision", "from", "to"]) || !count(value.lastRejected.turn) || !count(value.lastRejected.configRevision) || !tier(value.lastRejected.from) || !tier(value.lastRejected.to)))) {
+      (value.lastRejected !== undefined && (!objectWithKeys(value.lastRejected, ["turn", "configRevision", "configFingerprint", "from", "to"]) || !count(value.lastRejected.turn) || !((count(value.lastRejected.configRevision) && value.lastRejected.configFingerprint === undefined) || (value.lastRejected.configRevision === undefined && typeof value.lastRejected.configFingerprint === "string" && /^[a-f0-9]{64}$/.test(value.lastRejected.configFingerprint))) || !tier(value.lastRejected.from) || !tier(value.lastRejected.to)))) {
     throw new TypeError("Invalid stored session");
   }
   const copyTier = ({ name, providerID, model, variant }: AppliedTier): AppliedTier => ({ name, providerID, model, variant });

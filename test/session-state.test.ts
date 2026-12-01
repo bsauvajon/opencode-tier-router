@@ -39,12 +39,15 @@ test("une transition applying reste présente et ne choisit pas de modèle autom
   expect(await store.load("session")).toEqual(ambiguous);
 });
 
-test("dernier refus durable conserve tour, révision et identités sans données privées", async () => {
+test("dernier refus durable conserve empreinte et identités sans données privées", async () => {
   const store = createSessionStateStore(memory());
-  const refused: StoredSession = { ...state, lastRejected: { turn: 3, configRevision: 7, from: applied, to: next } };
+  const refused: StoredSession = { ...state, lastRejected: { turn: 3, configFingerprint: "a".repeat(64), from: applied, to: next } };
   await store.save("session", refused);
   expect(await store.load("session")).toEqual(refused);
   expect(JSON.stringify(await store.load("session"))).not.toMatch(/prompt|secret/i);
+  const legacy: StoredSession = { ...state, lastRejected: { turn: 3, configRevision: 7, from: applied, to: next } };
+  await store.save("legacy", legacy);
+  expect(await store.load("legacy")).toEqual(legacy);
 });
 
 test("la sérialisation ne peut injecter du contenu privé dans le checkpoint", async () => {
@@ -75,6 +78,8 @@ test.each([
   { ...state, applied: { ...applied, variant: 1 } },
   { ...state, transition: { ...state.transition, phase: "done" } },
   { ...state, lastRejected: { turn: 3, configRevision: 7, from: applied, to: next, prompt: "private" } },
+  { ...state, lastRejected: { turn: 3, configFingerprint: "bad", from: applied, to: next } },
+  { ...state, lastRejected: { turn: 3, configRevision: 7, configFingerprint: "a".repeat(64), from: applied, to: next } },
   { ...state, prompt: "private" },
 ])("record invalide rejeté en lecture et écriture: %j", async (invalid) => {
   let written = false;

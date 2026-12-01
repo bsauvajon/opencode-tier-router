@@ -108,7 +108,10 @@ interface StoredSessionBase {
   configRevision: number;
   turn: number;
   forcedTier?: string;
-  lastRejected?: { turn: number; configRevision: number; from: AppliedTier; to: AppliedTier };
+  lastRejected?: { turn: number; from: AppliedTier; to: AppliedTier } & (
+    | { configFingerprint: string; configRevision?: never }
+    | { configRevision: number; configFingerprint?: never }
+  );
 }
 
 export type StoredSession = StoredSessionBase & (

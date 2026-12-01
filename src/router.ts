@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { classifyHeuristically } from "./heuristic";
 import type { ConfirmResult, Proposal } from "./confirmation";
 import type { JevDecision, JevInput } from "./jev";
@@ -176,6 +177,7 @@ export function createRouter(deps: RouterDeps): Router {
       let initial = false;
       let capturedTurn = 0;
       let capturedForce: string | undefined;
+      let configFingerprint = "";
       const equal = (a: AppliedTier, b: AppliedTier) => a.name === b.name && a.providerID === b.providerID && a.model === b.model && a.variant === b.variant;
       try {
         await serial(sessionID, async () => {
@@ -183,6 +185,10 @@ export function createRouter(deps: RouterDeps): Router {
           snapshot = deps.snapshot();
           const { config, tiers } = snapshot;
           if (event.model.id !== config.aliasID || config.mode === "off" || !snapshot.routingAllowed || !config.providers.includes(event.model.providerID)) return;
+          configFingerprint = createHash("sha256").update(JSON.stringify(config, (_key, value) =>
+            value && typeof value === "object" && !Array.isArray(value)
+              ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
+              : value)).digest("hex");
           const entry = await stateFor(sessionID, snapshot, signal);
           if (blocked.has(sessionID)) return;
           await clearPending(sessionID, entry, signal);
@@ -263,7 +269,7 @@ export function createRouter(deps: RouterDeps): Router {
             return;
           }
           const rejected = entry.stored.lastRejected;
-          if (config.feedback === "confirmation" && rejected && rejected.turn === state.turn && rejected.configRevision === snapshot.revision && equal(rejected.from, from) && equal(rejected.to, to)) {
+          if (config.feedback === "confirmation" && rejected && rejected.turn === state.turn && rejected.configFingerprint === configFingerprint && equal(rejected.from, from) && equal(rejected.to, to)) {
             serve(event, state.index, sessionID, event.kind, "rejected", snapshot);
             return;
           }
@@ -301,7 +307,7 @@ export function createRouter(deps: RouterDeps): Router {
           }
           if (result.kind === "rejected") {
             const { transition: _transition, ...rest } = entry.stored;
-            const saved: StoredSession = { ...rest, lastRejected: { turn: capturedTurn, configRevision: captured.revision, from: selected.from, to: selected.to } };
+            const saved: StoredSession = { ...rest, lastRejected: { turn: capturedTurn, configFingerprint, from: selected.from, to: selected.to } };
             await save(sessionID, saved, signal);
             entry.stored = saved;
             serve(event, entry.runtime.index, sessionID, event.kind, "rejected", captured);

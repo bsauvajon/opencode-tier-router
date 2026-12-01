@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { defaultsJson, openConfigStore, writeConfigFile } from "../src/configstore";
 import { createRouter, type RouterDeps } from "../src/router";
 import { createSessionStateStore } from "../src/session-state";
 import type { ConfirmResult, Proposal } from "../src/confirmation";
@@ -26,22 +29,50 @@ function fixture() {
 }
 const request = (sessionID: string) => ({ sessionID, kind: "primary", model: { providerID: "opencode-go", id: "auto", variant: undefined as string | undefined } });
 
-test("refusal survives restart but a new turn, revision or target permits confirmation", async () => {
+test("refusal survives config store restart but changed config, turn or target permits confirmation", async () => {
   const h = fixture();
-  const proposals: Proposal[] = [];
-  h.deps.confirm = async (proposal) => { proposals.push(proposal); return { kind: "rejected" }; };
-  await createRouter(h.deps).onModelResolve(request("refusal"));
-  await createRouter(h.deps).onModelResolve(request("refusal"));
-  expect(proposals).toHaveLength(1);
-  await createRouter(h.deps).onPrompt({ sessionID: "refusal" });
-  await createRouter(h.deps).onModelResolve(request("refusal"));
-  expect(proposals).toHaveLength(2);
-  h.revise();
-  await createRouter(h.deps).onModelResolve(request("refusal"));
-  expect(proposals).toHaveLength(3);
-  await createRouter(h.deps).setForced("refusal", "max");
-  await createRouter(h.deps).onModelResolve(request("refusal"));
-  expect(proposals).toHaveLength(4);
+  const dir = mkdtempSync("/tmp/opencode/routing-config-");
+  try {
+    const path = join(dir, "config.json");
+    const config = { ...defaultsJson(), feedback: "confirmation" };
+    expect(await writeConfigFile(path, config)).toEqual({ ok: true });
+    let configStore = await openConfigStore({ path, options: {} });
+    configStore.refresh(true);
+    expect(configStore.snapshot().revision).toBe(1);
+    const tiers = h.deps.snapshot().tiers;
+    h.deps.snapshot = () => ({ ...configStore.snapshot(), tiers });
+    const proposals: Proposal[] = [];
+    h.deps.confirm = async (proposal) => { proposals.push(proposal); return { kind: "rejected" }; };
+    await createRouter(h.deps).onModelResolve(request("refusal"));
+    configStore = await openConfigStore({ path, options: {} });
+    expect(configStore.snapshot().revision).toBe(0);
+    await createRouter(h.deps).onModelResolve(request("refusal"));
+    expect(proposals).toHaveLength(1);
+    expect(await writeConfigFile(path, { ...config, downgradeDelta: 2 })).toEqual({ ok: true });
+    configStore = await openConfigStore({ path, options: {} });
+    expect(configStore.snapshot().revision).toBe(0);
+    await createRouter(h.deps).onModelResolve(request("refusal"));
+    expect(proposals).toHaveLength(2);
+    await createRouter(h.deps).onPrompt({ sessionID: "refusal" });
+    await createRouter(h.deps).onModelResolve(request("refusal"));
+    expect(proposals).toHaveLength(3);
+    await createRouter(h.deps).setForced("refusal", "max");
+    await createRouter(h.deps).onModelResolve(request("refusal"));
+    expect(proposals).toHaveLength(4);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+
+test("legacy revision-based refusal cannot suppress a proposal after restart", async () => {
+  const h = fixture();
+  const from = { name: "quick", providerID: "opencode-go", model: "glm-5.3-flash", variant: "low" };
+  const to = { name: "pro", providerID: "opencode-go", model: "qwen4-max", variant: "high" };
+  await h.store.save("legacy", { version: 1, applied: from, configRevision: 0, turn: 1, lastRejected: { turn: 1, configRevision: 0, from, to } });
+  let count = 0;
+  h.deps.confirm = async () => { count++; return { kind: "rejected" }; };
+  await createRouter(h.deps).onModelResolve(request("legacy"));
+  expect(count).toBe(1);
 });
 
 test("pending and form ID precede confirmation; applying precedes selection checkpoint and event", async () => {
