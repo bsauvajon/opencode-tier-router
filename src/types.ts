@@ -72,6 +72,38 @@ export interface TierInfo {
   output: number;
 }
 
+export interface AppliedTier {
+  name: string;
+  providerID: string;
+  model: string;
+  variant: string | null;
+}
+
+export interface RoutingSnapshot {
+  revision: number;
+  config: RouterConfig;
+  tiers: TierInfo[];
+  routingAllowed: boolean;
+}
+
+export interface StoredTransition {
+  id: string;
+  from: AppliedTier;
+  to: AppliedTier;
+  phase: "pending" | "applying";
+  formID?: string;
+}
+
+export interface StoredSession {
+  version: 1;
+  applied: AppliedTier;
+  configRevision: number;
+  turn: number;
+  forcedTier?: string;
+  lastRoutedTurn?: number;
+  transition?: StoredTransition;
+}
+
 export interface SessionState {
   index: number;
   model: string;

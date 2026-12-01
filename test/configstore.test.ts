@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseConfigObject } from "../src/config";
-import { defaultsJson, documentOf, loadConfigFile, writeConfigFile } from "../src/configstore";
+import { defaultsJson, documentOf, loadConfigFile, openConfigStore, writeConfigFile } from "../src/configstore";
 
 const dir = () => mkdtempSync(join(tmpdir(), "tr-store-"));
 
@@ -110,4 +110,60 @@ test("des écritures concurrentes réussissent toutes et le fichier reste valide
   );
   expect(results.every((result) => result.ok)).toBe(true);
   expect(() => JSON.parse(readFileSync(path, "utf8"))).not.toThrow();
+});
+
+test("snapshot suit les configurations valides sans changer après un rechargement invalide", async () => {
+  const path = join(dir(), "config.json");
+  const store = await openConfigStore({ path, options: {} });
+  const initial = store.snapshot();
+  expect(initial.routingAllowed).toBe(true);
+  expect(initial.config.mode).toBe("auto");
+  expect(store.current()).toEqual(initial.config);
+
+  writeFileSync(path, '{"mode":"invalid"}');
+  store.refresh(true);
+  expect(store.snapshot()).toEqual(initial);
+  expect(store.errors.length).toBeGreaterThan(0);
+
+  writeFileSync(path, '{"mode":"shadow","feedback":"confirmation"}');
+  store.refresh(true);
+  const repaired = store.snapshot();
+  expect(repaired.config).toMatchObject({ mode: "shadow", feedback: "confirmation" });
+  expect(repaired.revision).toBeGreaterThan(initial.revision);
+  expect(repaired.routingAllowed).toBe(true);
+  expect(store.errors).toEqual([]);
+
+  store.replace(parseConfigObject({ mode: "off" }));
+  expect(store.snapshot()).toMatchObject({ config: { mode: "off" }, revision: repaired.revision + 1, routingAllowed: true });
+});
+
+test.each(["{", '{"mode":"invalid"}', "null", "[]"])("démarrage invalide %s interdit le routage sans modifier le fichier", async (text) => {
+  const path = join(dir(), "config.json");
+  writeFileSync(path, text);
+  const store = await openConfigStore({ path, options: {} });
+  expect(store.snapshot().routingAllowed).toBe(false);
+  expect(store.errors.length).toBeGreaterThan(0);
+  expect(readFileSync(path, "utf8")).toBe(text);
+  writeFileSync(path, '{"mode":"off"}');
+  store.refresh(true);
+  expect(store.snapshot()).toMatchObject({ config: { mode: "off" }, routingAllowed: true });
+  expect(store.snapshot().revision).toBeGreaterThan(0);
+});
+
+test("erreur de lecture autre que ENOENT interdit le routage", async () => {
+  const path = dir(); // Reading a directory as a file fails without depending on user permissions.
+  const store = await openConfigStore({ path, options: {} });
+  expect(store.snapshot().routingAllowed).toBe(false);
+  expect(store.errors.length).toBeGreaterThan(0);
+});
+
+test("migration invalide ne crée pas de fichier et reste désactivée jusqu'à réparation", async () => {
+  const path = join(dir(), "config.json");
+  const store = await openConfigStore({ path, options: { mode: "invalid" } });
+  expect(store.snapshot().routingAllowed).toBe(false);
+  expect(store.errors.length).toBeGreaterThan(0);
+  expect(existsSync(path)).toBe(false);
+  writeFileSync(path, '{"mode":"off"}');
+  store.refresh(true);
+  expect(store.snapshot()).toMatchObject({ config: { mode: "off" }, routingAllowed: true });
 });

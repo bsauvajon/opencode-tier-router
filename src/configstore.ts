@@ -13,6 +13,7 @@ export interface StoredConfig {
   errors: string[];
   optionsIgnored: boolean;
   mtimeMs: number;
+  routingAllowed: boolean;
 }
 
 /** The document a fresh install gets. Every key is explicit, no implicit defaults. */
@@ -93,7 +94,14 @@ export async function loadConfigFile(path: string, options: unknown): Promise<St
   let text: string | undefined;
   try {
     text = readFileSync(path, "utf8");
-  } catch {
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+      return {
+        config: parseConfigObject(defaultsJson()), source: "defaults",
+        errors: [String((error as Error)?.message ?? error)], optionsIgnored: false, mtimeMs: 0,
+        routingAllowed: false,
+      };
+    }
     text = undefined;
   }
 
@@ -107,9 +115,11 @@ export async function loadConfigFile(path: string, options: unknown): Promise<St
         config = parseConfigObject(options);
         document = documentOf(config);
       } catch (error) {
-        config = parseConfigObject(defaultsJson());
-        document = defaultsJson();
-        errors.push(String((error as Error)?.message ?? error));
+        return {
+          config: parseConfigObject(defaultsJson()), source: "defaults",
+          errors: [String((error as Error)?.message ?? error)], optionsIgnored: true, mtimeMs: 0,
+          routingAllowed: false,
+        };
       }
     } else {
       document = defaultsJson();
@@ -126,17 +136,20 @@ export async function loadConfigFile(path: string, options: unknown): Promise<St
       errors,
       optionsIgnored: migrate,
       mtimeMs: 0,
+      routingAllowed: true,
     };
   }
 
   try {
     const document = JSON.parse(text) as unknown;
+    if (typeof document !== "object" || document === null || Array.isArray(document)) throw new TypeError("config must be an object");
     return {
       config: parseConfigObject(document),
       source: "file",
       errors: [],
       optionsIgnored: false,
       mtimeMs: 0,
+      routingAllowed: true,
     };
   } catch (error) {
     return {
@@ -145,6 +158,7 @@ export async function loadConfigFile(path: string, options: unknown): Promise<St
       errors: [String((error as Error)?.message ?? error)],
       optionsIgnored: false,
       mtimeMs: 0,
+      routingAllowed: false,
     };
   }
 }
@@ -172,8 +186,15 @@ export async function writeConfigFile(
   }
 }
 
+export interface ConfigSnapshot {
+  config: RouterConfig;
+  revision: number;
+  routingAllowed: boolean;
+}
+
 export interface ConfigStore {
   current(): RouterConfig;
+  snapshot(): ConfigSnapshot;
   errors: string[];
   optionsIgnored: boolean;
   replace(config: RouterConfig): void;
@@ -190,6 +211,8 @@ const RECHECK_MS = 1_000;
 export async function openConfigStore(deps: { path: string; options: unknown }): Promise<ConfigStore> {
   const stored = await loadConfigFile(deps.path, deps.options);
   let config = stored.config;
+  let revision = 0;
+  let routingAllowed = stored.routingAllowed;
   let errors = [...stored.errors];
   let lastCheck = 0;
   let lastMtime = mtimeOf(deps.path);
@@ -199,11 +222,14 @@ export async function openConfigStore(deps: { path: string; options: unknown }):
     if (!force && now - lastCheck < RECHECK_MS) return;
     lastCheck = now;
     const mtime = mtimeOf(deps.path);
-    if (mtime === undefined || mtime === lastMtime) return;
+    if (mtime === undefined || (!force && mtime === lastMtime)) return;
     lastMtime = mtime;
     try {
       const document = JSON.parse(readFileSync(deps.path, "utf8")) as unknown;
+      if (typeof document !== "object" || document === null || Array.isArray(document)) throw new TypeError("config must be an object");
       config = parseConfigObject(document);
+      revision++;
+      routingAllowed = true;
       errors = [];
     } catch (error) {
       errors = [String((error as Error)?.message ?? error)];
@@ -215,6 +241,10 @@ export async function openConfigStore(deps: { path: string; options: unknown }):
       refresh();
       return config;
     },
+    snapshot() {
+      refresh();
+      return { config, revision, routingAllowed };
+    },
     get errors() {
       return errors;
     },
@@ -223,6 +253,8 @@ export async function openConfigStore(deps: { path: string; options: unknown }):
     },
     replace(next) {
       config = next;
+      revision++;
+      routingAllowed = true;
       errors = [];
       lastMtime = mtimeOf(deps.path);
     },
