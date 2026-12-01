@@ -60,15 +60,16 @@ réglages de plugin ne peut y apparaître (demande amont :
 anomalyco/opencode#60976). Le RPC, lui, fonctionne dans le navigateur : depuis le
 web, configure par le fichier ou demande-le à l'agent via l'outil `tier_router`.
 
-Dans Desktop, l'écran couvre le mode de routage, le budget, la table des paliers
-complète (modèle, variant, surcharge `usd` optionnelle), le classifieur, les
-réglages de cache/descente et les planchers par nature de tâche. Les enregistrements sont validés contre le catalogue réel,
-écrits atomiquement, et appliqués à toutes les instances en cours sans
-redémarrage.
+Dans Desktop, l'écran couvre le mode de routage, le réglage de retour, le budget,
+la table des paliers complète (modèle, variant, surcharge `usd` optionnelle), le
+classifieur, les réglages de cache/descente et les planchers par nature de tâche.
+Les enregistrements sont validés contre le catalogue réel, écrits atomiquement et
+appliqués à toutes les instances en cours sans redémarrage.
 
-Un fichier qui ne se parse plus laisse les défauts actifs et affiche l'erreur ;
-un fichier dont les paliers ne sont plus au catalogue arrête le routage au lieu
-de retomber silencieusement dessus, et indique le palier fautif.
+Une configuration invalide au démarrage bloque le routage et signale l'erreur.
+Après chargement d'une configuration valide, un rechargement invalide conserve la
+dernière configuration valide et signale l'erreur. L'écran indique les paliers
+qui échouent à la validation du catalogue.
 
 Après toute modification sous `src/gui/`, reconstruire le bundle et recharger :
 
@@ -95,10 +96,10 @@ les sorties longues, deepseek pour le texte courant à cache 10× moins cher.
 `standard` (mimo) casse la falaise 0.15 → 1.50 entre deepseek et qwen. `max` n'est
 pas un sur-ensemble : gemini sort au plus 65k tokens, kimi 1M.
 
-La table est validée contre le catalogue réel au chargement : un palier dont le
-modèle ou le variant n'existe pas est écarté avec un avertissement (table par
-défaut) ou fait échouer le chargement (table explicite). Moins de 2 paliers
-utilisables = plugin inactif.
+L'écran vérifie les modifications de paliers contre le catalogue réel avant
+enregistrement. Avec moins de 2 paliers utilisables, le routage multi-palier est
+inactif. Si le modèle source est disponible, une nouvelle session peut l'utiliser
+en repli ; un palier précédent manquant n'est pas remplacé silencieusement.
 
 ## Options
 
@@ -106,6 +107,7 @@ utilisables = plugin inactif.
 | --- | --- | --- |
 | `providers` | `["opencode-go"]` | Providers où l'alias `auto` est ajouté et les hooks posés. Lecture seule dans l'écran : un changement exige un redémarrage. |
 | `mode` | `"auto"` | `auto`, `shadow` (journalise sans appliquer), `off`. |
+| `feedback` | `"information"` | `information` ou `confirmation`, indépendamment de `mode`. |
 | `tiers` | table ci-dessus | `[{ name, model, variant, usd? }]`, `variant: null` seulement si le modèle n'expose aucun effort ; `usd` (`input`, `output`, `cacheRead`, `cacheWrite`) remplace un prix absent du catalogue. |
 | `classifier.model` | `"opencode-go/jev-1.14"` | Modèle de décision (repli `opencode-go/jev-1.13`). |
 | `classifier.timeoutMs` | `900` | Budget total du classifieur. |
@@ -113,7 +115,7 @@ utilisables = plugin inactif.
 | `classifier.confidenceThreshold` | `0.34` | En dessous, le palier courant est conservé. |
 | `kindMinimumTier` | `plan/review → pro`, `debug/implement → standard` | Plancher par nature de tâche. |
 | `budget.dailyUsd` / `monthlyUsd` | — | Plafonds machine (tous projets, toutes sessions). |
-| `budget.softRatio` / `hardRatio` | `0.7` / `0.9` | Au-delà du soft, on ne monte plus ; au-delà du hard, plancher au palier le moins cher. |
+| `budget.softRatio` / `hardRatio` | `0.7` / `0.9` | Les seuils budgétaires influencent le palier proposé ; la confirmation peut conserver le palier courant. |
 | `cache.minTokens` | `20000` | En dessous, on ignore la garde de cache. |
 | `cache.minTierDelta` | `1` | Écart minimal pour accepter un changement malgré un cache chaud. |
 | `cache.maxPenaltyUsd` | `0.05` | Économie minimale exigée pour changer malgré un cache chaud. |
@@ -129,9 +131,57 @@ utilisables = plugin inactif.
    raisonnement profond, palier mérité) et renvoie une confiance.
 3. Composition : plancher `kindMinimumTier`, puis garde de capacité (contexte et
    sortie max du modèle), puis budget, puis stickiness, puis cache.
-4. Montée immédiate ; descente seulement au tour utilisateur suivant, d'au moins
-   `downgradeDelta` paliers.
-5. `compaction`, `title` et `generate` partent toujours au palier le moins cher.
+4. Montée proposée immédiatement ; descente seulement au tour utilisateur suivant,
+   d'au moins `downgradeDelta` paliers. La confirmation, si activée, précède un
+   changement.
+5. En mode information, `compaction`, `title` et `generate` utilisent le palier
+   le moins cher. En mode confirmation, ils utilisent le palier courant sans
+   question ni changement supplémentaire, ce qui peut coûter plus cher.
+
+## Retour de routage et confirmation
+
+Le réglage global `feedback` vaut `"information"` par défaut, y compris pour les
+anciennes configurations sans cette clé. Choisir `"confirmation"` dans le fichier
+de configuration ou les réglages Desktop demande un accord avant les changements.
+Ce réglage est indépendant de `mode` : `auto` applique les choix de routage, sous
+réserve de confirmation si elle est activée ; `shadow` annonce les simulations
+sans les appliquer ni les confirmer ; `off` ne route pas et ne demande pas de
+confirmation.
+
+Desktop et terminal affichent des toasts propres à la session pour la première
+sélection et les changements, avec palier, modèle, variant et raison disponible.
+Ils indiquent ce que **Tier Router a sélectionné** dans son hook de résolution :
+cela ne prouve ni l'exécution ni le modèle final après d'autres hooks ou plugins.
+`session.step.started` indique, lui, le modèle observé pour la comptabilité de
+l'étape ; il ne confirme pas la sélection du routeur. L'app web autonome ne reçoit
+ni toast informatif ni résumé conversationnel automatique. En mode confirmation,
+le formulaire natif reste disponible dans les clients OpenCode qui prennent en
+charge les formulaires, y compris le web.
+
+En mode confirmation, tout changement proposé de palier, modèle ou variant
+demande un accord, y compris le premier choix s'il diffère du palier de repli et
+les changements demandés avec `tier_router`. L'outil enregistre une demande de
+forçage ; il n'applique pas immédiatement un modèle. Le formulaire natif est
+indépendant de l'auto-approbation des permissions. Accepter applique la
+proposition ; refuser ou fermer conserve le palier courant. Si aucune réponse
+n'est traitée pendant 60 secondes après confirmation de création par le serveur,
+la proposition est acceptée automatiquement. La première décision **traitée**
+gagne : un refus cliqué avant la fin peut arriver trop tard. Le nettoyage ciblé
+du formulaire après interruption, expiration ou erreur est effectué au mieux ;
+une panne peut laisser le formulaire affiché.
+
+Une erreur de création, de vérification d'hôte ou de communication conserve le
+palier courant et signale une erreur ; elle ne vaut pas expiration. Stop avant
+application invalide la proposition et empêche une réponse ou échéance tardive
+de l'appliquer. Refuser une descente liée au budget peut dépasser le budget
+estimé, y compris sa limite haute. Refuser une montée liée à la capacité conserve
+le modèle courant : la requête peut échouer s'il ne peut pas traiter le contexte.
+
+La confirmation utilise le service OpenCode partagé après vérification qu'il
+héberge le plugin. En `--standalone` standard, l'adresse et l'authentification du
+serveur privé ne sont pas fournies au plugin : la confirmation est indisponible et
+le palier courant est conservé. Un hôte SDK embarqué sans HTTP nécessite aussi
+une intégration explicite de l'application, non fournie par ce plugin.
 
 ## Journal
 
@@ -141,7 +191,7 @@ Une ligne JSON par décision, sans contenu de prompt ni sortie d'outil :
 {"at":"2026-11-29T13:24:31.703Z","sessionID":"ses_…","kind":"primary","source":"jev","tier":"pro","model":"qwen4-max","variant":"high","spendTodayUsd":0.0123,"confidence":0.41,"classifier":"jev"}
 ```
 
-`source` vaut `jev`, `jev-held`, `sticky`, `tiny`, `cheap`, `capacity`, `budget`,
+`source` vaut `jev`, `jev-held`, `heuristic`, `sticky`, `tiny`, `cheap`, `capacity`, `budget`,
 `cache`, `forced` ou `fallback`.
 
 ## Mesure du cache
@@ -162,8 +212,9 @@ garde de cache s'applique donc à tout changement de palier, variant compris.
 OpenCode Go rapporte `cost: 0` pour ses modèles (abonnement, pas de facturation à
 la requête). Le plugin estime donc le coût de chaque pas :
 
-- modèle du pas lu sur `session.step.started`, donc **toutes** les sessions
-  comptent, y compris celles qui n'utilisent pas `auto` ;
+- modèle observé sur `session.step.started` utilisé pour la comptabilité, donc
+  **toutes** les sessions comptent, y compris celles qui n'utilisent pas `auto` ;
+  cela ne prouve pas la sélection antérieure du routeur ;
 - tokens `input`, `output`, `reasoning`, `cache.read`, `cache.write` × prix
   models.dev du modèle servi, le raisonnement étant facturé au prix de sortie ;
 - le coût rapporté par OpenCode n'est utilisé que s'il est non nul.
@@ -177,18 +228,22 @@ Conséquence : le budget reste une **estimation**, pas une facture.
 
 ## Limites connues
 
-- En mode confirmation, une erreur de communication conserve le palier courant et
-  signale l'erreur. Un refus n'est pas redemandé au même tour pour la même
-  configuration et la même cible, même après redémarrage. Un changement interrompu
-  ou invalidé après le checkpoint durable `applying` bloque les changements suivants.
+- Un refus n'est pas redemandé au même tour pour la même configuration et la même
+  cible, même après redémarrage. Une interruption ou un crash entre le checkpoint
+  durable `applying` et le checkpoint final de sélection peut laisser un état
+  `applying` ambigu qui bloque les transitions suivantes. Aucune réparation
+  automatique n'est fournie. À la reprise, un état durable `selected` valide fait
+  autorité ; il ne prouve toujours pas l'exécution.
 - L'écran de réglages utilise l'API GUI expérimentale (`./gui-experimental`) : un renommage peut casser la page jusqu'à mise à jour du plugin.
 - `experimental.model.resolve` et `experimental.generate.decisions` sont marqués
-  expérimentaux : une évolution d'OpenCode peut les casser. Le plugin journalise
-  l'erreur et laisse la requête partir sur le palier courant.
+  expérimentaux : une évolution d'OpenCode peut casser l'intégration.
 - L'alias `auto` est ré-ajouté à chaque rechargement des transforms ; un refresh
   du catalogue géré peut le faire disparaître quelques secondes.
 - Un appel Jev par étape (jusqu'à 4 par tour). Pas encore de cache par tour.
 - Le journal de dépense est append-only : il n'est jamais purgé.
+- La réception interactive sur OpenCode 2.4.2 n'a pas été effectuée pour Desktop,
+  terminal, web ou standalone. L'OpenCode 2.4.3 disponible localement ne remplace
+  pas cette validation.
 
 ## Développement
 
