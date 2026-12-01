@@ -90,7 +90,7 @@ for (const change of ["revision", "permission", "mode"] as const) {
   });
 }
 
-for (const stage of ["before", "during", "after"] as const) for (const change of ["revision", "permission", "mode"] as const) {
+for (const stage of ["before", "during", "after", "rejected"] as const) for (const change of ["revision", "permission", "mode"] as const) {
   test(`real confirmation never creates a stale form when ${change} changes ${stage} form ID persistence`, async () => {
     const h = fixture(); let allowed = true;
     const snapshot = h.deps.snapshot; h.deps.snapshot = () => ({ ...snapshot(), routingAllowed: allowed });
@@ -115,9 +115,12 @@ for (const stage of ["before", "during", "after"] as const) for (const change of
       const result = await confirmation.confirm(proposal, { ...context, recordFormID: async (id) => { await context.recordFormID(id); if (stage === "after") await gate(); } });
       results.push(result); return result;
     };
-    if (stage === "during") h.deps.stateStore = { ...h.store, save: async (id, value, signal) => {
+    if (stage === "during" || stage === "rejected") h.deps.stateStore = { ...h.store, save: async (id, value, signal) => {
+      if (stage === "rejected" && value.version === 1 && value.transition?.phase === "pending" && value.transition.formID) {
+        await gate(); throw new Error("form ID storage failed");
+      }
       await h.store.save(id, value, signal);
-      if (value.version === 1 && value.transition?.phase === "pending" && value.transition.formID) await gate();
+      if (stage === "during" && value.version === 1 && value.transition?.phase === "pending" && value.transition.formID) await gate();
     } };
     const event = request("stale-form"); const operation = createRouter(h.deps).onModelResolve(event);
     await ready;

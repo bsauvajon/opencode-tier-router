@@ -190,7 +190,7 @@ test("late POST acknowledgment after timeout repeats targeted cleanup", async ()
 test("failed persistence prevents creation", async () => {
   const f = fixture();
   const result = await f.confirmation.confirm(proposal, { signal: new AbortController().signal, isCurrent: () => true, recordFormID: async () => { throw new Error("storage"); } });
-  expect(result.kind).toBe("error"); expect(f.created).toHaveLength(0);
+  expect(result).toEqual({ kind: "error", code: "transport_error" }); expect(f.created).toHaveLength(0);
 });
 
 test("late reply after interruption cannot override invalidation", async () => {

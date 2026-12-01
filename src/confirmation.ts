@@ -142,7 +142,7 @@ export function createConfirmation(deps: ConfirmationDeps) {
         if (setupTimer !== undefined) { clear(setupTimer); setupTimer = undefined; }
         if (early) finish(early);
         else decisionTimer = later(() => finish({ kind: "accepted", via: "timeout" }), 60_000);
-      } catch { if (!done) finish({ kind: "error", code: "transport_error" }); }
+      } catch { if (!done) finish(context.isCurrent() ? { kind: "error", code: "transport_error" } : { kind: "invalidated" }); }
     })();
     const outcome = await result;
     if (setupTimer !== undefined) clear(setupTimer);
