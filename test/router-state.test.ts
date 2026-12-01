@@ -109,6 +109,20 @@ for (const fails of [false, true]) test(`applying recovery cancels its form and 
   expect(h.cancelled).toEqual(["ambiguous:frm_old"]);
 });
 
+test("missing identity is reported even while an applying transition remains blocked", async () => {
+  const h = fixture(); const logs: Record<string, unknown>[] = [];
+  const state: StoredSession = { ...stored(pro), transition: { id: "t", from: pro, to: quick, phase: "applying", formID: "frm_old" } };
+  await h.stateStore.save("missing-applying", state);
+  h.config.tiers = h.config.tiers.filter((tier) => tier.name !== "pro");
+  h.deps.log = (line) => { logs.push(line); };
+  const router = createRouter(h.deps);
+  const request = event("missing-applying"); await router.onModelResolve(request);
+  expect(request.model.id).toBe("auto");
+  expect(await h.stateStore.load("missing-applying")).toEqual(state);
+  expect(h.cancelled).toEqual(["missing-applying:frm_old"]);
+  expect(logs.filter((line) => line.source === "identity_missing")).toHaveLength(1);
+});
+
 test("prompt turns persist across router instances", async () => {
   const h = fixture();
   await createRouter(h.deps).onPrompt({ sessionID: "turns" });

@@ -196,6 +196,15 @@ export function createRouter(deps: RouterDeps): Router {
               : value)).digest("hex");
           const entry = await stateFor(sessionID, snapshot, signal);
           signal.throwIfAborted();
+          const applied = entry.stored.applied;
+          if (applied && (indexOf(applied, snapshot) < 0 || (entry.identity && indexOf(entry.identity, snapshot) < 0))) {
+            if (!missingIdentities.has(sessionID)) {
+              missingIdentities.add(sessionID);
+              deps.log({ at: new Date(now()).toISOString(), sessionID, source: "identity_missing", tier: applied.name, providerID: applied.providerID, model: applied.model, variant: applied.variant });
+            }
+            return;
+          }
+          if (applied) missingIdentities.delete(sessionID);
           if (blocked.has(sessionID)) return;
           await clearPending(sessionID, entry, signal);
           signal.throwIfAborted();
@@ -214,14 +223,6 @@ export function createRouter(deps: RouterDeps): Router {
           const state = entry.runtime;
           if (!entry.identity || !entry.stored.applied || entry.stored.transition?.phase === "applying") return;
           state.index = indexOf(entry.identity, snapshot);
-          if (indexOf(entry.stored.applied, snapshot) < 0 || state.index < 0) {
-            if (!missingIdentities.has(sessionID)) {
-              missingIdentities.add(sessionID);
-              deps.log({ at: new Date(now()).toISOString(), sessionID, source: "identity_missing", tier: entry.stored.applied.name, providerID: entry.stored.applied.providerID, model: entry.stored.applied.model, variant: entry.stored.applied.variant });
-            }
-            return;
-          }
-          missingIdentities.delete(sessionID);
           if (entry.identity.providerID !== event.model.providerID) return;
           capturedTurn = state.turn;
           capturedForce = state.forcedTier;
