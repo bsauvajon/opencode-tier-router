@@ -307,6 +307,8 @@ export function createRouter(deps: RouterDeps): Router {
           await save(sessionID, applying, signal);
           entry.stored = applying;
           signal.throwIfAborted();
+          const afterApplying = deps.snapshot();
+          if (active.get(sessionID) !== controller || afterApplying.revision !== captured.revision || !afterApplying.routingAllowed || afterApplying.config.mode !== "auto" || afterApplying.config.feedback !== captured.config.feedback || indexOf(selected.from, afterApplying) < 0 || indexOf(selected.to, afterApplying) < 0) return;
           entry.runtime.index = candidateIndex;
           serve(event, candidateIndex, sessionID, event.kind, source, captured, { ...(classifier ? { classifier, confidence } : {}) });
           const { transition: _transition, lastRejected: _lastRejected, ...rest } = applying;

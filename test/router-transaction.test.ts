@@ -164,6 +164,33 @@ test("aborting after durable applying leaves transition ambiguous and no selecte
   expect(retry.model.id).toBe("auto");
 });
 
+test("config changes during applying leave a blocking durable transition", async () => {
+  for (const change of ["off", "removed", "revision"] as const) {
+    const h = fixture();
+    h.deps.stateStore = { ...h.store, save: async (id, value, signal) => {
+      await h.store.save(id, value, signal);
+      if (value.version === 1 && value.transition?.phase === "applying") {
+        if (change === "off") h.config.mode = "off";
+        if (change === "removed") h.config.tiers = h.config.tiers.filter((tier) => tier.name !== "pro");
+        h.revise();
+      }
+    } };
+    const router = createRouter(h.deps);
+    const first = request(change);
+    await router.onModelResolve(first);
+    expect(first.model.id).toBe("auto");
+    expect(await h.store.load(change)).toMatchObject({ applied: { name: "quick" }, transition: { phase: "applying" } });
+    expect(h.events.some((event) => event.status === "selected")).toBe(false);
+    h.config.mode = "auto";
+    const retry = request(change);
+    await router.onModelResolve(retry);
+    expect(retry.model.id).toBe("auto");
+    const resumed = request(change);
+    await createRouter(h.deps).onModelResolve(resumed);
+    expect(resumed.model.id).toBe("auto");
+  }
+});
+
 test("tier-only and variant-only differences require confirmation", async () => {
   for (const change of [{ name: "other-tier", variant: "low" }, { name: "quick", variant: "high" }]) {
     const h = fixture();
