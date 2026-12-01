@@ -1,0 +1,207 @@
+import { expect, test } from "bun:test";
+import { createRouter, type RouterDeps } from "../src/router";
+import { createSessionStateStore } from "../src/session-state";
+import type { ConfirmResult, Proposal } from "../src/confirmation";
+import type { RoutingEvent, StoredSession } from "../src/types";
+import { fakeDeps } from "./helpers";
+
+function fixture() {
+  const base = fakeDeps({ jev: { index: 3, kind: "implement", confidence: 0.9, costUsd: 0 } });
+  const config = base.config();
+  config.feedback = "confirmation";
+  let revision = 0;
+  const records = new Map<string, unknown>();
+  const events: RoutingEvent[] = [];
+  const store = createSessionStateStore({
+    get: async (key) => records.get(key),
+    set: async (key, value) => { records.set(key, structuredClone(value)); },
+  });
+  const deps: RouterDeps = {
+    ...base, stateStore: store,
+    snapshot: () => ({ config, tiers: base.tiers(), revision, routingAllowed: true }),
+    emit: (event) => events.push(event),
+    confirm: async (_proposal, context) => { await context.recordFormID("frm_test"); return { kind: "accepted", via: "reply" }; },
+  };
+  return { deps, config, store, events, revise: () => revision++ };
+}
+const request = (sessionID: string) => ({ sessionID, kind: "primary", model: { providerID: "opencode-go", id: "auto", variant: undefined as string | undefined } });
+
+test("refusal survives restart but a new turn, revision or target permits confirmation", async () => {
+  const h = fixture();
+  const proposals: Proposal[] = [];
+  h.deps.confirm = async (proposal) => { proposals.push(proposal); return { kind: "rejected" }; };
+  await createRouter(h.deps).onModelResolve(request("refusal"));
+  await createRouter(h.deps).onModelResolve(request("refusal"));
+  expect(proposals).toHaveLength(1);
+  await createRouter(h.deps).onPrompt({ sessionID: "refusal" });
+  await createRouter(h.deps).onModelResolve(request("refusal"));
+  expect(proposals).toHaveLength(2);
+  h.revise();
+  await createRouter(h.deps).onModelResolve(request("refusal"));
+  expect(proposals).toHaveLength(3);
+  await createRouter(h.deps).setForced("refusal", "max");
+  await createRouter(h.deps).onModelResolve(request("refusal"));
+  expect(proposals).toHaveLength(4);
+});
+
+test("pending and form ID precede confirmation; applying precedes selection checkpoint and event", async () => {
+  const h = fixture();
+  const event = request("order");
+  const writes: StoredSession[] = [];
+  h.deps.stateStore = { ...h.store, save: async (id, value, signal) => {
+    if (value.version === 1 && value.transition?.phase === "applying") expect(event.model.id).toBe("auto");
+    if (value.version === 1 && value.applied.name === "pro") {
+      expect(event.model.id).toBe("qwen4-max");
+      expect(h.events).toHaveLength(0);
+    }
+    await h.store.save(id, value, signal); writes.push(structuredClone(value));
+  } };
+  h.deps.confirm = async (proposal, context): Promise<ConfirmResult> => {
+    expect(await h.store.load("order")).toMatchObject({ transition: { id: proposal.id, phase: "pending", from: proposal.from, to: proposal.to } });
+    await context.recordFormID("frm_exact");
+    expect(await h.store.load("order")).toMatchObject({ transition: { id: proposal.id, formID: "frm_exact" } });
+    expect(event.model.id).toBe("auto");
+    return { kind: "accepted", via: "timeout" };
+  };
+  await createRouter(h.deps).onModelResolve(event);
+  expect(writes.map((state) => state.version === 1 ? state.transition?.phase ?? state.applied.name : "deferred")).toEqual(["quick", "pending", "pending", "applying", "pro"]);
+  expect(h.events.at(-1)?.status).toBe("selected");
+});
+
+test("failed final checkpoint leaves applying and blocks subsequent selection", async () => {
+  const h = fixture();
+  h.deps.stateStore = { ...h.store, save: async (id, value, signal) => {
+    if (value.version === 1 && value.applied.name === "pro") throw new Error("final checkpoint failed");
+    await h.store.save(id, value, signal);
+  } };
+  const router = createRouter(h.deps);
+  await router.onModelResolve(request("failed-final"));
+  expect(await h.store.load("failed-final")).toMatchObject({ applied: { name: "quick" }, transition: { phase: "applying" } });
+  expect(h.events.some((event) => event.status === "selected")).toBe(false);
+  expect(router.status("failed-final")).toBeUndefined();
+  const retry = request("failed-final");
+  await router.onModelResolve(retry);
+  expect(retry.model.id).toBe("auto");
+});
+
+test("uncertain final write restores applying even when storage committed before throwing", async () => {
+  const h = fixture();
+  let fail = true;
+  h.deps.stateStore = { ...h.store, save: async (id, value, signal) => {
+    await h.store.save(id, value, signal);
+    if (fail && value.version === 1 && value.applied.name === "pro") { fail = false; throw new Error("unknown commit result"); }
+  } };
+  await createRouter(h.deps).onModelResolve(request("uncertain"));
+  expect(await h.store.load("uncertain")).toMatchObject({ applied: { name: "quick" }, transition: { phase: "applying" } });
+  expect(h.events.some((event) => event.status === "selected")).toBe(false);
+  const retry = request("uncertain");
+  await createRouter(h.deps).onModelResolve(retry);
+  expect(retry.model.id).toBe("auto");
+});
+
+test("unchanged selection, off, shadow and unconfigured provider never ask", async () => {
+  const h = fixture();
+  let count = 0;
+  h.deps.confirm = async () => { count++; return { kind: "accepted", via: "reply" }; };
+  h.deps.readTurns = async () => [{ role: "user", text: "ok" }];
+  await createRouter(h.deps).onModelResolve(request("same"));
+  h.config.mode = "off";
+  const off = request("off");
+  await createRouter(h.deps).onModelResolve(off);
+  expect(off.model.id).toBe("auto");
+  h.config.mode = "shadow";
+  h.deps.readTurns = async () => [{ role: "user", text: "implement this larger change" }];
+  await createRouter(h.deps).onModelResolve(request("shadow"));
+  h.config.mode = "auto";
+  const other = request("other"); other.model.providerID = "other";
+  await createRouter(h.deps).onModelResolve(other);
+  expect(other.model.id).toBe("auto");
+  expect(count).toBe(0);
+});
+
+test("transport error and failed pending or form ID writes never select or count as refusal", async () => {
+  for (const failure of ["transport", "pending", "form"] as const) {
+    const h = fixture();
+    let attempts = 0;
+    h.deps.stateStore = { ...h.store, save: async (id, value, signal) => {
+      if (value.version === 1 && value.transition?.phase === "pending" && (failure === "pending" || (failure === "form" && value.transition.formID))) throw new Error("storage failure");
+      await h.store.save(id, value, signal);
+    } };
+    h.deps.confirm = async (_proposal, context) => {
+      attempts++;
+      if (failure === "form") await context.recordFormID("frm_test");
+      return { kind: "error", code: "offline" };
+    };
+    const first = request(failure);
+    await createRouter(h.deps).onModelResolve(first);
+    expect(first.model.id).toBe("auto");
+    expect(h.events.some((event) => event.status === "selected" || event.status === "rejected")).toBe(false);
+    expect((await h.store.load(failure))?.lastRejected).toBeUndefined();
+    expect(attempts).toBe(failure === "pending" ? 0 : 1);
+  }
+});
+
+test("aborting after durable applying leaves transition ambiguous and no selected event", async () => {
+  const h = fixture();
+  const controller = new AbortController();
+  h.deps.stateStore = { ...h.store, save: async (id, value, signal) => {
+    await h.store.save(id, value, signal);
+    if (value.version === 1 && value.transition?.phase === "applying") controller.abort();
+  } };
+  const first = request("abort-applying");
+  const router = createRouter(h.deps);
+  await router.onModelResolve(first, { signal: controller.signal });
+  expect(first.model.id).toBe("auto");
+  expect(await h.store.load("abort-applying")).toMatchObject({ transition: { phase: "applying" } });
+  expect(h.events.some((event) => event.status === "selected")).toBe(false);
+  const retry = request("abort-applying");
+  await router.onModelResolve(retry);
+  expect(retry.model.id).toBe("auto");
+});
+
+test("tier-only and variant-only differences require confirmation", async () => {
+  for (const change of [{ name: "other-tier", variant: "low" }, { name: "quick", variant: "high" }]) {
+    const h = fixture();
+    h.config.tiers[1] = { ...h.config.tiers[0], ...change };
+    h.deps.askJev = async () => ({ index: 1, kind: "chat", confidence: 1, costUsd: 0 });
+    const proposals: Proposal[] = [];
+    h.deps.confirm = async (proposal) => { proposals.push(proposal); return { kind: "rejected" }; };
+    await createRouter(h.deps).onModelResolve(request("different"));
+    expect(proposals[0]?.from).toMatchObject({ name: "quick", model: "glm-5.3-flash", variant: "low" });
+    expect(proposals[0]?.to).toMatchObject({ ...change, model: "glm-5.3-flash" });
+  }
+});
+
+test("refusing budget downgrade or capacity upgrade retains current model", async () => {
+  for (const reason of ["budget", "capacity"] as const) {
+    const h = fixture();
+    const proposals: Proposal[] = [];
+    h.deps.confirm = async (proposal) => { proposals.push(proposal); return { kind: "rejected" }; };
+    if (reason === "budget") {
+      await h.store.save(reason, { version: 1, applied: { name: "pro", providerID: "opencode-go", model: "qwen4-max", variant: "high" }, configRevision: 0, turn: 1 });
+      h.config.budget.dailyUsd = 1;
+      h.deps.ledger = { ...h.deps.ledger, snapshot: () => ({ todayUsd: 2, monthUsd: 2 }) };
+    } else {
+      h.deps.usage = () => ({ contextTokens: 90_000, cachedTokens: 0, outputTokens: 200_000 });
+      h.deps.askJev = async () => ({ index: 5, kind: "implement", confidence: 1, costUsd: 0 });
+    }
+    const event = request(reason);
+    await createRouter(h.deps).onModelResolve(event);
+    expect(proposals[0]?.reason).toBe(reason);
+    expect(event.model.id).toBe(reason === "budget" ? "qwen4-max" : "glm-5.3-flash");
+    expect((await h.store.load(reason))?.applied?.name).toBe(reason === "budget" ? "pro" : "quick");
+  }
+});
+
+test("second configured provider remains in proposal and selection", async () => {
+  const h = fixture();
+  h.config.providers = ["provider-a", "provider-b"];
+  let proposal: Proposal | undefined;
+  h.deps.confirm = async (value) => { proposal = value; return { kind: "accepted", via: "reply" }; };
+  const event = request("provider"); event.model.providerID = "provider-b";
+  await createRouter(h.deps).onModelResolve(event);
+  expect(proposal?.from.providerID).toBe("provider-b");
+  expect(proposal?.to.providerID).toBe("provider-b");
+  expect(event.model.providerID).toBe("provider-b");
+  expect((await h.store.load("provider"))?.applied?.providerID).toBe("provider-b");
+});

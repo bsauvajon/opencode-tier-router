@@ -54,6 +54,7 @@ export function createRouter(deps: RouterDeps): Router {
   const states = new Map<string, { stored: StoredSession; runtime: SessionState; identity: AppliedTier | null }>();
   const queues = new Map<string, Promise<void>>();
   const active = new Map<string, AbortController>();
+  const blocked = new Set<string>();
   const now = deps.now ?? Date.now;
 
   const invalidate = (sessionID: string) => active.get(sessionID)?.abort();
@@ -112,6 +113,16 @@ export function createRouter(deps: RouterDeps): Router {
     }
   };
 
+  const clearPending = async (sessionID: string, entry: { stored: StoredSession }, signal?: AbortSignal) => {
+    if (entry.stored.version !== 1 || entry.stored.transition?.phase !== "pending") return;
+    if (entry.stored.transition.formID) {
+      try { await deps.cancelForm(sessionID, entry.stored.transition.formID); } catch { /* best effort */ }
+    }
+    const { transition: _transition, ...saved } = entry.stored;
+    await save(sessionID, saved, signal);
+    entry.stored = saved;
+  };
+
   const serve = (
     event: { model: { providerID: string; id: string; variant?: string } },
     index: number,
@@ -155,142 +166,167 @@ export function createRouter(deps: RouterDeps): Router {
       const controller = new AbortController();
       active.set(sessionID, controller);
       const signal = context ? AbortSignal.any([controller.signal, context.signal]) : controller.signal;
+      let proposal: Proposal | undefined;
+      let snapshot: RoutingSnapshot | undefined;
+      let candidateIndex = -1;
+      let source = "sticky";
+      let routed = false;
+      let classifier: "jev" | "heuristic" | undefined;
+      let confidence: number | undefined;
+      let initial = false;
+      let capturedTurn = 0;
+      let capturedForce: string | undefined;
+      const equal = (a: AppliedTier, b: AppliedTier) => a.name === b.name && a.providerID === b.providerID && a.model === b.model && a.variant === b.variant;
       try {
         await serial(sessionID, async () => {
-      signal.throwIfAborted();
-      const snapshot = deps.snapshot();
-      const { config, tiers } = snapshot;
-      if (event.model.id !== config.aliasID || config.mode === "off" || !snapshot.routingAllowed) return;
-      const mode = config.mode;
-      const entry = await stateFor(sessionID, snapshot, signal);
-      if (entry.stored.version === 2) {
-        if (!config.providers.includes(event.model.providerID)) return;
-        const tier = tiers.find(({ tier }) => tier.name === config.fallbackTier)?.tier ??
-          (snapshot.sourceFallback ? tiers[0]?.tier : undefined);
-        if (!tier) throw new Error("Fallback tier unavailable");
-        const applied: AppliedTier = { name: tier.name, providerID: event.model.providerID, model: tier.model, variant: tier.variant };
-        const saved: StoredSession = { ...entry.stored, version: 1, applied, configRevision: snapshot.revision };
-        await save(sessionID, saved, signal);
-        entry.stored = saved;
-        entry.identity = applied;
-      }
-      const state = entry.runtime;
-      if (!entry.identity || !entry.stored.applied) return;
-      state.index = indexOf(entry.identity, snapshot);
-      if (entry.stored.transition?.phase === "applying" || indexOf(entry.stored.applied, snapshot) < 0 || state.index < 0 || entry.identity.providerID !== event.model.providerID) return;
-      const clamp = (index: number) => Math.min(tiers.length - 1, Math.max(0, index));
-
-      if (CHEAP_KINDS.has(event.kind)) {
-        const cheapest = 0;
-        if (mode === "shadow") {
-          state.wouldIndex = cheapest;
-          serve(event, state.index, sessionID, event.kind, "cheap", snapshot, { wouldServe: tiers[cheapest]?.tier.name });
-          return;
-        }
-        state.index = cheapest;
-        serve(event, cheapest, sessionID, event.kind, "cheap", snapshot);
-        return;
-      }
-
-      try {
-        const usage = deps.usage(sessionID);
-        const turns = await deps.readTurns(sessionID, signal);
-        signal.throwIfAborted();
-        const promptText = ([...turns].reverse().find((turn) => turn.role === "user")?.text ?? "").trim();
-        const signals: Signals = {
-          promptText,
-          contextTokens: Math.max(
-            usage.contextTokens,
-            turns.reduce((total, turn) => total + estimateTokens(turn.text), 0),
-          ),
-          lastCachedTokens: usage.cachedTokens,
-          recentErrors: /error|erreur|failed|échoue|exception/i.test(promptText) ? 1 : 0,
-        };
-
-        if (promptText.length === 0) {
-          serve(event, state.index, sessionID, event.kind, "sticky", snapshot);
-          return;
-        }
-        if (
-          promptText.length < config.classifier.minPromptChars ||
-          promptText.startsWith("/") ||
-          ACK.test(promptText)
-        ) {
-          serve(event, state.index, sessionID, event.kind, "tiny", snapshot);
-          return;
-        }
-
-        const spend = deps.ledger.snapshot(now());
-        const jev = await deps.askJev({
-          signals,
-          turns: turns.map((turn) => turn.text),
-          spendTodayUsd: spend.todayUsd,
-        }, signal);
-        signal.throwIfAborted();
-        const decision = jev
-          ? { index: jev.index, kind: jev.kind as TaskKind, confidence: jev.confidence }
-          : classifyHeuristically(signals, tiers.length);
-        if (jev?.costUsd) {
-          deps.ledger.record({
-            id: `classifier:${sessionID}:${now()}`,
-            at: now(),
-            costUsd: jev.costUsd,
-          });
-        }
-
-        const outputTokens = Math.max(4_000, usage.outputTokens);
-        const isNewTurn = state.turn > (state.lastRoutedTurn ?? -1);
-        const result = decide({
-          config,
-          tiers,
-          decision,
-          state,
-          spend,
-          signals,
-          isNewTurn,
-          outputTokens,
+          signal.throwIfAborted();
+          snapshot = deps.snapshot();
+          const { config, tiers } = snapshot;
+          if (event.model.id !== config.aliasID || config.mode === "off" || !snapshot.routingAllowed || !config.providers.includes(event.model.providerID)) return;
+          const entry = await stateFor(sessionID, snapshot, signal);
+          if (blocked.has(sessionID)) return;
+          await clearPending(sessionID, entry, signal);
+          if (entry.stored.version === 2) {
+            const tier = tiers.find(({ tier }) => tier.name === config.fallbackTier)?.tier ?? (snapshot.sourceFallback ? tiers[0]?.tier : undefined);
+            if (!tier) throw new Error("Fallback tier unavailable");
+            const applied: AppliedTier = { name: tier.name, providerID: event.model.providerID, model: tier.model, variant: tier.variant };
+            const saved: StoredSession = { ...entry.stored, version: 1, applied, configRevision: snapshot.revision };
+            await save(sessionID, saved, signal);
+            entry.stored = saved;
+            entry.identity = applied;
+            initial = true;
+          }
+          const state = entry.runtime;
+          if (!entry.identity || !entry.stored.applied || entry.stored.transition?.phase === "applying") return;
+          state.index = indexOf(entry.identity, snapshot);
+          if (indexOf(entry.stored.applied, snapshot) < 0 || state.index < 0 || entry.identity.providerID !== event.model.providerID) return;
+          capturedTurn = state.turn;
+          capturedForce = state.forcedTier;
+          candidateIndex = state.index;
+          if (CHEAP_KINDS.has(event.kind)) {
+            if (config.feedback === "information") candidateIndex = 0;
+            source = "cheap";
+          } else {
+            const usage = deps.usage(sessionID);
+            let turns: Turn[];
+            try {
+              turns = await deps.readTurns(sessionID, signal);
+              signal.throwIfAborted();
+              const promptText = ([...turns].reverse().find((turn) => turn.role === "user")?.text ?? "").trim();
+              const signals: Signals = {
+                promptText,
+                contextTokens: Math.max(usage.contextTokens, turns.reduce((total, turn) => total + estimateTokens(turn.text), 0)),
+                lastCachedTokens: usage.cachedTokens,
+                recentErrors: /error|erreur|failed|échoue|exception/i.test(promptText) ? 1 : 0,
+              };
+              const tiny = promptText.length === 0 || promptText.length < config.classifier.minPromptChars || promptText.startsWith("/") || ACK.test(promptText);
+              if (tiny && (!state.forcedTier || config.feedback !== "confirmation")) {
+                source = promptText.length ? "tiny" : "sticky";
+              } else {
+                const spend = deps.ledger.snapshot(now());
+                const jev = tiny ? null : await deps.askJev({ signals, turns: turns.map((turn) => turn.text), spendTodayUsd: spend.todayUsd }, signal);
+                signal.throwIfAborted();
+                const decision = jev ? { index: jev.index, kind: jev.kind as TaskKind, confidence: jev.confidence } : tiny ? null : classifyHeuristically(signals, tiers.length);
+                if (decision) { classifier = jev ? "jev" : "heuristic"; confidence = decision.confidence; }
+                if (jev?.costUsd) deps.ledger.record({ id: `classifier:${sessionID}:${now()}`, at: now(), costUsd: jev.costUsd });
+                const result = decide({ config, tiers, decision, state, spend, signals, isNewTurn: state.turn > (state.lastRoutedTurn ?? -1), outputTokens: Math.max(4_000, usage.outputTokens) });
+                candidateIndex = Math.min(tiers.length - 1, Math.max(0, result.index));
+                source = result.source === "jev" ? (jev ? "jev" : "heuristic") : result.source === "sticky" && jev ? "jev-held" : result.source;
+                routed = true;
+              }
+            } catch (error) {
+              if (signal.aborted) throw error;
+              deps.log({ at: new Date(now()).toISOString(), sessionID, kind: event.kind, source: "error", message: String((error as Error)?.message ?? error).slice(0, 200) });
+              source = "fallback";
+            }
+          }
+          signal.throwIfAborted();
+          const target = tiers[candidateIndex]?.tier;
+          if (!target) return;
+          const to: AppliedTier = { name: target.name, providerID: event.model.providerID, model: target.model, variant: target.variant };
+          const from = entry.identity;
+          if (config.mode === "shadow") {
+            state.wouldIndex = candidateIndex;
+            serve(event, state.index, sessionID, event.kind, source, snapshot, { wouldServe: target.name });
+            if (!equal(from, to)) deps.emit({ sessionID, turn: state.turn, status: "simulated", from, to, reason: source });
+            return;
+          }
+          if (equal(from, to)) {
+            serve(event, state.index, sessionID, event.kind, source, snapshot);
+            if (initial) deps.emit({ sessionID, turn: state.turn, status: "selected", to, reason: source });
+            return;
+          }
+          const rejected = entry.stored.lastRejected;
+          if (config.feedback === "confirmation" && rejected && rejected.turn === state.turn && rejected.configRevision === snapshot.revision && equal(rejected.from, from) && equal(rejected.to, to)) {
+            serve(event, state.index, sessionID, event.kind, "rejected", snapshot);
+            return;
+          }
+          proposal = { id: crypto.randomUUID(), sessionID, from, to, reason: source };
+          const pending: StoredSession = { ...entry.stored, transition: { id: proposal.id, from, to, phase: "pending" } };
+          await save(sessionID, pending, signal);
+          entry.stored = pending;
         });
-
-        if (mode === "shadow") {
-          state.wouldIndex = result.index;
-          serve(event, state.index, sessionID, event.kind, "sticky", snapshot, {
-            wouldServe: tiers[clamp(result.index)]?.tier.name,
-            wouldSource: result.source,
-            confidence: decision.confidence,
-          });
-          return;
-        }
-
-        state.index = clamp(result.index);
-        state.lastRoutedTurn = state.turn;
-        const source =
-          result.source === "jev"
-            ? jev
-              ? "jev"
-              : "heuristic"
-            : result.source === "sticky"
-              ? jev
-                ? "jev-held"
-                : "sticky"
-              : result.source;
-        serve(event, state.index, sessionID, event.kind, source, snapshot, {
-          confidence: decision.confidence,
-          classifier: jev ? "jev" : "heuristic",
+        if (!proposal || !snapshot) return;
+        const selected = proposal;
+        const captured = snapshot;
+        const result: ConfirmResult = captured.config.feedback === "confirmation"
+          ? await deps.confirm(selected, { signal, recordFormID: async (formID) => {
+              await serial(sessionID, async () => {
+                signal.throwIfAborted();
+                const entry = states.get(sessionID);
+                if (!entry || entry.stored.version !== 1 || entry.stored.transition?.id !== selected.id || entry.stored.transition.phase !== "pending") throw new Error("Stale proposal");
+                const saved: StoredSession = { ...entry.stored, transition: { ...entry.stored.transition, formID } };
+                await save(sessionID, saved, signal);
+                entry.stored = saved;
+              });
+            } })
+          : { kind: "accepted", via: "reply" };
+        await serial(sessionID, async () => {
+          const entry = states.get(sessionID);
+          if (!entry || entry.stored.version !== 1 || entry.stored.transition?.id !== selected.id || entry.stored.transition.phase !== "pending") return;
+          const latest = deps.snapshot();
+          const valid = !signal.aborted && active.get(sessionID) === controller && latest.revision === captured.revision && latest.routingAllowed && latest.config.mode === captured.config.mode && latest.config.feedback === captured.config.feedback && entry.runtime.turn === capturedTurn && entry.runtime.forcedTier === capturedForce && entry.identity !== null && equal(entry.identity, selected.from) && equal(entry.stored.applied, selected.from) && event.model.providerID === selected.to.providerID && latest.config.providers.includes(selected.to.providerID) && indexOf(selected.to, latest) >= 0;
+          if (!valid || result.kind === "invalidated") { await clearPending(sessionID, entry); return; }
+          if (result.kind === "error") {
+            await clearPending(sessionID, entry);
+            deps.emit({ sessionID, turn: capturedTurn, status: "error", from: selected.from, to: selected.to, reason: result.code });
+            return;
+          }
+          if (result.kind === "rejected") {
+            const { transition: _transition, ...rest } = entry.stored;
+            const saved: StoredSession = { ...rest, lastRejected: { turn: capturedTurn, configRevision: captured.revision, from: selected.from, to: selected.to } };
+            await save(sessionID, saved, signal);
+            entry.stored = saved;
+            serve(event, entry.runtime.index, sessionID, event.kind, "rejected", captured);
+            deps.emit({ sessionID, turn: capturedTurn, status: "rejected", from: selected.from, to: selected.to, reason: source });
+            return;
+          }
+          const applying: StoredSession = { ...entry.stored, transition: { ...entry.stored.transition, phase: "applying" } };
+          blocked.add(sessionID);
+          await save(sessionID, applying, signal);
+          entry.stored = applying;
+          signal.throwIfAborted();
+          entry.runtime.index = candidateIndex;
+          serve(event, candidateIndex, sessionID, event.kind, source, captured, { ...(classifier ? { classifier, confidence } : {}) });
+          const { transition: _transition, lastRejected: _lastRejected, ...rest } = applying;
+          const saved: StoredSession = { ...rest, applied: selected.to, configRevision: captured.revision, ...(routed ? { lastRoutedTurn: capturedTurn } : {}) };
+          try {
+            await save(sessionID, saved, signal);
+          } catch (error) {
+            // A failed write may have committed; restore the conservative marker if storage permits.
+            try { await deps.stateStore.save(sessionID, applying); } catch { /* remain blocked locally */ }
+            throw error;
+          }
+          entry.stored = saved;
+          if (routed) entry.runtime.lastRoutedTurn = capturedTurn;
+          blocked.delete(sessionID);
+          deps.emit({ sessionID, turn: capturedTurn, status: "selected", from: selected.from, to: selected.to, reason: source });
         });
       } catch (error) {
-        if (signal.aborted) return;
-        deps.log({
-          at: new Date(now()).toISOString(),
-          sessionID,
-          kind: event.kind,
-          source: "error",
-          message: String((error as Error)?.message ?? error).slice(0, 200),
-        });
-        serve(event, state.index, sessionID, event.kind, "fallback", snapshot);
-      }
-        });
-      } catch (error) {
-        if (!signal.aborted) deps.log({ at: new Date(now()).toISOString(), sessionID, kind: event.kind, source: "error", message: String((error as Error)?.message ?? error).slice(0, 200) });
+        if (!signal.aborted) {
+          deps.log({ at: new Date(now()).toISOString(), sessionID, kind: event.kind, source: "error", message: String((error as Error)?.message ?? error).slice(0, 200) });
+          if (proposal) deps.emit({ sessionID, turn: capturedTurn, status: "error", from: proposal.from, to: proposal.to, reason: "storage_or_transport_error" });
+        }
       } finally {
         if (active.get(sessionID) === controller) active.delete(sessionID);
       }
@@ -301,6 +337,7 @@ export function createRouter(deps: RouterDeps): Router {
       await serial(event.sessionID, async () => {
         const snapshot = deps.snapshot();
         const entry = await stateFor(event.sessionID, snapshot, context?.signal);
+        await clearPending(event.sessionID, entry, context?.signal);
         const saved = { ...entry.stored, turn: entry.stored.turn + 1 };
         await save(event.sessionID, saved, context?.signal);
         entry.stored = saved;
@@ -313,6 +350,7 @@ export function createRouter(deps: RouterDeps): Router {
       await serial(sessionID, async () => {
         const snapshot = deps.snapshot();
         const entry = await stateFor(sessionID, snapshot, signal);
+        await clearPending(sessionID, entry, signal);
         const { forcedTier: _forcedTier, ...rest } = entry.stored;
         const saved = tier === null ? rest : { ...rest, forcedTier: tier };
         await save(sessionID, saved, signal);

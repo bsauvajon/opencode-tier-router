@@ -39,6 +39,14 @@ test("une transition applying reste présente et ne choisit pas de modèle autom
   expect(await store.load("session")).toEqual(ambiguous);
 });
 
+test("dernier refus durable conserve tour, révision et identités sans données privées", async () => {
+  const store = createSessionStateStore(memory());
+  const refused: StoredSession = { ...state, lastRejected: { turn: 3, configRevision: 7, from: applied, to: next } };
+  await store.save("session", refused);
+  expect(await store.load("session")).toEqual(refused);
+  expect(JSON.stringify(await store.load("session"))).not.toMatch(/prompt|secret/i);
+});
+
 test("la sérialisation ne peut injecter du contenu privé dans le checkpoint", async () => {
   const storage = memory();
   const store = createSessionStateStore(storage);
@@ -66,6 +74,7 @@ test.each([
   null, {}, { ...state, version: 2 }, { ...state, turn: -1 },
   { ...state, applied: { ...applied, variant: 1 } },
   { ...state, transition: { ...state.transition, phase: "done" } },
+  { ...state, lastRejected: { turn: 3, configRevision: 7, from: applied, to: next, prompt: "private" } },
   { ...state, prompt: "private" },
 ])("record invalide rejeté en lecture et écriture: %j", async (invalid) => {
   let written = false;

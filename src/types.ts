@@ -108,6 +108,7 @@ interface StoredSessionBase {
   configRevision: number;
   turn: number;
   forcedTier?: string;
+  lastRejected?: { turn: number; configRevision: number; from: AppliedTier; to: AppliedTier };
 }
 
 export type StoredSession = StoredSessionBase & (
