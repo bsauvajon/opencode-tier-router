@@ -75,11 +75,13 @@ export default Plugin.define({
     const tiersCheck = (config: Parameters<typeof checkTiers>[0]) => checkTiers(config, catalog, priced);
 
     let currentTiers: TierInfo[] = [];
-    const tiersFor = (config: RouterConfig): TierInfo[] => {
+    const tiersFor = (config: RouterConfig): { tiers: TierInfo[]; sourceFallback: boolean } => {
       let tiers = toTierInfos(config.tiers, prices);
+      let sourceFallback = false;
       if (tiers.length < 2) {
         const source = prices.get(config.sourceModelID);
         if (source) {
+          sourceFallback = true;
           tiers = [
             {
               index: 0,
@@ -91,10 +93,10 @@ export default Plugin.define({
           ];
         }
       }
-      return tiers;
+      return { tiers, sourceFallback };
     };
     const refreshTiers = (): void => {
-      currentTiers = tiersFor(store.current());
+      currentTiers = tiersFor(store.current()).tiers;
       if (currentTiers.length < 2) {
         log({ at: new Date().toISOString(), source: "config", error: "routing inactive: no usable tier" });
       }
@@ -123,7 +125,7 @@ export default Plugin.define({
     const router = createRouter({
       snapshot: () => {
         const snapshot = store.snapshot();
-        return { ...snapshot, tiers: tiersFor(snapshot.config) };
+        return { ...snapshot, ...tiersFor(snapshot.config) };
       },
       stateStore,
       confirm: confirmation.confirm,

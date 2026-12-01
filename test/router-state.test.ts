@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { createRouter } from "../src/router";
 import { createSessionStateStore } from "../src/session-state";
 import type { AppliedTier, StoredSession } from "../src/types";
@@ -6,7 +8,7 @@ import { fakeDeps } from "./helpers";
 
 const quick: AppliedTier = { name: "quick", providerID: "opencode-go", model: "glm-5.3-flash", variant: "low" };
 const pro: AppliedTier = { name: "pro", providerID: "opencode-go", model: "qwen4-max", variant: "high" };
-const stored = (applied = quick): StoredSession => ({ version: 1, applied, configRevision: 0, turn: 0 });
+const stored = (applied = quick): Extract<StoredSession, { version: 1 }> => ({ version: 1, applied, configRevision: 0, turn: 0 });
 const event = (sessionID: string) => ({ sessionID, kind: "primary", model: { providerID: "opencode-go", id: "auto", variant: undefined as string | undefined } });
 
 function fixture() {
@@ -29,10 +31,12 @@ function fixture() {
   return { deps, config, records, stateStore, cancelled };
 }
 
-test("fresh session persists configured fallback identity", async () => {
+test("fresh session defers configured fallback identity until provider is known", async () => {
   const h = fixture();
   h.config.fallbackTier = "pro";
   await createRouter(h.deps).onPrompt({ sessionID: "fresh" });
+  expect(await h.stateStore.load("fresh")).toEqual({ version: 2, applied: null, configRevision: 1, turn: 1 });
+  await createRouter(h.deps).onModelResolve(event("fresh"));
   expect(await h.stateStore.load("fresh")).toEqual({ version: 1, applied: pro, configRevision: 1, turn: 1 });
 });
 
@@ -224,4 +228,113 @@ test("removing durable identity blocks even after a legacy transient choice", as
   await router.onModelResolve(request);
   expect(request.model.id).toBe("auto");
   expect(router.status("removed-durable")).toBeUndefined();
+});
+
+test("first resolution initializes identity from actual second provider", async () => {
+  const h = fixture();
+  h.config.providers = ["provider-a", "provider-b"];
+  const request = event("provider-first");
+  request.model.providerID = "provider-b";
+  await createRouter(h.deps).onModelResolve(request);
+  expect(request.model).toEqual({ providerID: "provider-b", id: "glm-5.3-flash", variant: "low" });
+  expect((await h.stateStore.load("provider-first"))?.applied).toEqual({ ...quick, providerID: "provider-b" });
+});
+
+test("prompt before provider discovery persists turn then resolves with second provider after restart", async () => {
+  const h = fixture();
+  h.config.providers = ["provider-a", "provider-b"];
+  await createRouter(h.deps).onPrompt({ sessionID: "provider-prompt" });
+  expect(await h.stateStore.load("provider-prompt")).toMatchObject({ applied: null, turn: 1 });
+  const request = event("provider-prompt");
+  request.model.providerID = "provider-b";
+  await createRouter(h.deps).onModelResolve(request);
+  expect(request.model.id).toBe("glm-5.3-flash");
+  expect(await h.stateStore.load("provider-prompt")).toMatchObject({ applied: { ...quick, providerID: "provider-b" }, turn: 1 });
+});
+
+test("force before provider discovery persists request then resolves with second provider after restart", async () => {
+  const h = fixture();
+  h.config.providers = ["provider-a", "provider-b"];
+  await createRouter(h.deps).setForced("provider-force", "max");
+  expect(await h.stateStore.load("provider-force")).toMatchObject({ applied: null, forcedTier: "max" });
+  const request = event("provider-force");
+  request.model.providerID = "provider-b";
+  await createRouter(h.deps).onModelResolve(request);
+  expect(request.model.id).toBe("glm-5.3-flash");
+  expect(await h.stateStore.load("provider-force")).toMatchObject({ applied: { ...quick, providerID: "provider-b" }, forcedTier: "max" });
+});
+
+test("initialized identity is never replaced by another configured provider", async () => {
+  const h = fixture();
+  h.config.providers = ["provider-a", "provider-b"];
+  const original = stored({ ...quick, providerID: "provider-a" });
+  await h.stateStore.save("existing-provider", original);
+  const request = event("existing-provider");
+  request.model.providerID = "provider-b";
+  await createRouter(h.deps).onModelResolve(request);
+  expect(request.model.id).toBe("auto");
+  expect(await h.stateStore.load("existing-provider")).toEqual(original);
+});
+
+test("unconfigured provider cannot initialize deferred identity", async () => {
+  const h = fixture();
+  await createRouter(h.deps).onPrompt({ sessionID: "unknown-provider" });
+  const request = event("unknown-provider");
+  request.model.providerID = "unknown";
+  await createRouter(h.deps).onModelResolve(request);
+  expect(request.model.id).toBe("auto");
+  expect(await h.stateStore.load("unknown-provider")).toEqual({ version: 2, applied: null, configRevision: 1, turn: 1 });
+});
+
+test("legacy missing identity and deferred state with transition are rejected", async () => {
+  const h = fixture();
+  for (const [id, value] of [
+    ["legacy-null", { version: 1, applied: null, configRevision: 0, turn: 0 }],
+    ["deferred-transition", { version: 2, applied: null, configRevision: 0, turn: 0, transition: { id: "t", from: quick, to: pro, phase: "applying" } }],
+    ["unknown-version", { version: 3, applied: null, configRevision: 0, turn: 0 }],
+  ] as const) {
+    h.records.set(`tier-router:session:${id}`, value);
+    const request = event(id);
+    await createRouter(h.deps).onModelResolve(request);
+    expect(request.model.id).toBe("auto");
+    expect(h.records.get(`tier-router:session:${id}`)).toEqual(value);
+    await expect(h.stateStore.load(id)).rejects.toThrow("Invalid stored session");
+  }
+});
+
+test("actual plugin snapshot routes fresh session to synthetic source fallback", async () => {
+  const home = mkdtempSync(join(process.cwd(), ".superpowers/sdd/2026-11-30-live-routing-feedback/fallback-test-"));
+  const script = `
+    import plugin from './index.ts';
+    const hooks = new Map(), values = new Map();
+    const source = { providerID: 'opencode-go', modelID: 'glm-5.3-flash', variants: [], cost: [{ input: 1, output: 1 }], limit: { context: 100000, output: 10000 } };
+    const ctx = {
+      app: { version: 'test' }, location: { directory: process.cwd() }, options: {},
+      model: { list: async () => ({ data: [source] }), transform: async (fn) => fn({ get: () => source, update: () => {} }) },
+      storage: { get: async (k) => values.get(k), set: async (k, v) => values.set(k, v) },
+      rpc: { register: async () => ({ events: { emit: async () => {} }, dispose: async () => {} }) },
+      command: { transform: async (fn) => fn({ add() {} }) }, tool: { transform: async (fn) => fn({ add() {} }) },
+      session: { hook: async (name, fn) => hooks.set(name, fn), context: async () => [], synthetic: async () => {} },
+      event: { subscribe: async function* () {} }, experimental: { generate: { decisions: async () => ({}) } },
+    };
+    const cleanup = await plugin.setup(ctx);
+    const request = { sessionID: 'fallback', kind: 'primary', model: { providerID: 'opencode-go', id: 'auto' } };
+    await hooks.get('experimental.model.resolve')(request);
+    values.set('tier-router:session:existing', { version: 1, configRevision: 0, turn: 0, applied: { name: 'quick', providerID: 'opencode-go', model: 'glm-5.3-flash', variant: 'low' } });
+    const existing = { sessionID: 'existing', kind: 'primary', model: { providerID: 'opencode-go', id: 'auto' } };
+    await hooks.get('experimental.model.resolve')(existing);
+    console.log(JSON.stringify({ model: request.model, state: values.get('tier-router:session:fallback'), existing: existing.model }));
+    await cleanup();
+  `;
+  try {
+    const child = Bun.spawn([process.execPath, "-e", script], { cwd: process.cwd(), env: { ...process.env, HOME: home }, stdout: "pipe", stderr: "pipe" });
+    const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+    expect({ code, stderr }).toEqual({ code: 0, stderr: "" });
+    const result: { model: { id: string }; state?: { applied: AppliedTier }; existing: { id: string } } = JSON.parse(stdout);
+    expect(result.model.id).toBe("glm-5.3-flash");
+    expect(result.state?.applied).toEqual({ name: "fallback", providerID: "opencode-go", model: "glm-5.3-flash", variant: null });
+    expect(result.existing.id).toBe("auto");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });

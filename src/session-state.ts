@@ -27,7 +27,8 @@ const transition = (value: unknown): value is StoredTransition =>
 
 function validated(value: unknown): StoredSession {
   if (!objectWithKeys(value, ["version", "applied", "configRevision", "turn", "forcedTier", "lastRoutedTurn", "transition"]) ||
-      value.version !== 1 || !tier(value.applied) || !count(value.configRevision) || !count(value.turn) ||
+      !((value.version === 1 && tier(value.applied)) || (value.version === 2 && value.applied === null && value.transition === undefined && value.lastRoutedTurn === undefined)) ||
+      !count(value.configRevision) || !count(value.turn) ||
       (value.forcedTier !== undefined && !text(value.forcedTier)) ||
       (value.lastRoutedTurn !== undefined && !count(value.lastRoutedTurn)) ||
       (value.transition !== undefined && !transition(value.transition))) {
@@ -35,6 +36,10 @@ function validated(value: unknown): StoredSession {
   }
   const copyTier = ({ name, providerID, model, variant }: AppliedTier): AppliedTier => ({ name, providerID, model, variant });
   const saved = value as unknown as StoredSession;
+  if (saved.version === 2) return {
+    version: 2, applied: null, configRevision: saved.configRevision, turn: saved.turn,
+    ...(saved.forcedTier === undefined ? {} : { forcedTier: saved.forcedTier }),
+  };
   return {
     version: 1,
     applied: copyTier(saved.applied),

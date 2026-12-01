@@ -84,6 +84,7 @@ export interface RoutingSnapshot {
   config: RouterConfig;
   tiers: TierInfo[];
   routingAllowed: boolean;
+  sourceFallback?: boolean;
 }
 
 export interface RoutingEvent {
@@ -103,15 +104,16 @@ export interface StoredTransition {
   formID?: string;
 }
 
-export interface StoredSession {
-  version: 1;
-  applied: AppliedTier;
+interface StoredSessionBase {
   configRevision: number;
   turn: number;
   forcedTier?: string;
-  lastRoutedTurn?: number;
-  transition?: StoredTransition;
 }
+
+export type StoredSession = StoredSessionBase & (
+  | { version: 1; applied: AppliedTier; lastRoutedTurn?: number; transition?: StoredTransition }
+  | { version: 2; applied: null; lastRoutedTurn?: never; transition?: never }
+);
 
 export interface SessionState {
   index: number;

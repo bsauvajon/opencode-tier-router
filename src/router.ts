@@ -51,7 +51,7 @@ const ACK = /^(ok|okay|oui|non|yes|no|go|continue|continue?|merci|thanks|top)[.!
 const estimateTokens = (text: string): number => Math.ceil(text.length / 4);
 
 export function createRouter(deps: RouterDeps): Router {
-  const states = new Map<string, { stored: StoredSession; runtime: SessionState; identity: AppliedTier }>();
+  const states = new Map<string, { stored: StoredSession; runtime: SessionState; identity: AppliedTier | null }>();
   const queues = new Map<string, Promise<void>>();
   const active = new Map<string, AbortController>();
   const now = deps.now ?? Date.now;
@@ -77,12 +77,7 @@ export function createRouter(deps: RouterDeps): Router {
       let saved = await deps.stateStore.load(sessionID, signal);
       signal?.throwIfAborted();
       if (!saved) {
-        const tier = snapshot.tiers.find(({ tier }) => tier.name === snapshot.config.fallbackTier)?.tier;
-        const providerID = snapshot.config.providers[0];
-        if (!tier || !providerID) throw new Error("Fallback tier unavailable");
-        saved = { version: 1, applied: { name: tier.name, providerID, model: tier.model, variant: tier.variant }, configRevision: snapshot.revision, turn: 0 };
-        await deps.stateStore.save(sessionID, saved, signal);
-        signal?.throwIfAborted();
+        saved = { version: 2, applied: null, configRevision: snapshot.revision, turn: 0 };
       }
       if (saved.transition?.phase === "pending") {
         if (saved.transition.formID) {
@@ -97,7 +92,7 @@ export function createRouter(deps: RouterDeps): Router {
       entry = {
         stored: saved,
         identity: saved.applied,
-        runtime: { index: indexOf(saved.applied, snapshot), model: saved.applied.model, variant: saved.applied.variant, turn: saved.turn,
+        runtime: { index: saved.applied ? indexOf(saved.applied, snapshot) : -1, model: saved.applied?.model ?? "", variant: saved.applied?.variant ?? null, turn: saved.turn,
           ...(saved.forcedTier === undefined ? {} : { forcedTier: saved.forcedTier }),
           ...(saved.lastRoutedTurn === undefined ? {} : { lastRoutedTurn: saved.lastRoutedTurn }) },
       };
@@ -168,7 +163,19 @@ export function createRouter(deps: RouterDeps): Router {
       if (event.model.id !== config.aliasID || config.mode === "off" || !snapshot.routingAllowed) return;
       const mode = config.mode;
       const entry = await stateFor(sessionID, snapshot, signal);
+      if (entry.stored.version === 2) {
+        if (!config.providers.includes(event.model.providerID)) return;
+        const tier = tiers.find(({ tier }) => tier.name === config.fallbackTier)?.tier ??
+          (snapshot.sourceFallback ? tiers[0]?.tier : undefined);
+        if (!tier) throw new Error("Fallback tier unavailable");
+        const applied: AppliedTier = { name: tier.name, providerID: event.model.providerID, model: tier.model, variant: tier.variant };
+        const saved: StoredSession = { ...entry.stored, version: 1, applied, configRevision: snapshot.revision };
+        await save(sessionID, saved, signal);
+        entry.stored = saved;
+        entry.identity = applied;
+      }
       const state = entry.runtime;
+      if (!entry.identity || !entry.stored.applied) return;
       state.index = indexOf(entry.identity, snapshot);
       if (entry.stored.transition?.phase === "applying" || indexOf(entry.stored.applied, snapshot) < 0 || state.index < 0 || entry.identity.providerID !== event.model.providerID) return;
       const clamp = (index: number) => Math.min(tiers.length - 1, Math.max(0, index));
@@ -316,7 +323,7 @@ export function createRouter(deps: RouterDeps): Router {
 
     status(sessionID) {
       const entry = states.get(sessionID);
-      if (!entry) return undefined;
+      if (!entry || !entry.identity || !entry.stored.applied) return undefined;
       const snapshot = deps.snapshot();
       if (indexOf(entry.stored.applied, snapshot) < 0) return undefined;
       const state = entry.runtime;
