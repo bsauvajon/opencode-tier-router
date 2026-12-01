@@ -5,7 +5,7 @@ import type { JevDecision, JevInput } from "./jev";
 import { decide } from "./policy";
 import type { SessionStateStore } from "./session-state";
 import type { SpendLedger } from "./spend";
-import type { AppliedTier, Mode, RoutingEvent, RoutingSnapshot, SessionState, Signals, Spend, StoredSession, TaskKind, Tier, TierInfo, Usage } from "./types";
+import type { AppliedTier, FeedbackMode, Mode, RoutingEvent, RoutingSnapshot, SessionState, Signals, Spend, StoredSession, TaskKind, Tier, TierInfo, Usage } from "./types";
 
 export interface Turn {
   role: "user" | "assistant";
@@ -182,6 +182,8 @@ export function createRouter(deps: RouterDeps): Router {
       let initial = false;
       let capturedTurn = 0;
       let capturedForce: string | undefined;
+      let capturedMode: Mode = "off";
+      let capturedFeedback: FeedbackMode = "information";
       let configFingerprint = "";
       const equal = (a: AppliedTier, b: AppliedTier) => a.name === b.name && a.providerID === b.providerID && a.model === b.model && a.variant === b.variant;
       try {
@@ -189,6 +191,8 @@ export function createRouter(deps: RouterDeps): Router {
           signal.throwIfAborted();
           snapshot = deps.snapshot();
           const { config, tiers } = snapshot;
+          capturedMode = config.mode;
+          capturedFeedback = config.feedback;
           if (event.model.id !== config.aliasID || config.mode === "off" || !snapshot.routingAllowed || !config.providers.includes(event.model.providerID)) return;
           configFingerprint = createHash("sha256").update(JSON.stringify(config, (_key, value) =>
             value && typeof value === "object" && !Array.isArray(value)
@@ -196,6 +200,8 @@ export function createRouter(deps: RouterDeps): Router {
               : value)).digest("hex");
           const entry = await stateFor(sessionID, snapshot, signal);
           signal.throwIfAborted();
+          let current = deps.snapshot();
+          if (current.revision !== snapshot.revision || !current.routingAllowed || current.config.mode !== capturedMode || current.config.feedback !== capturedFeedback) { states.delete(sessionID); return; }
           const applied = entry.stored.applied;
           if (applied && (indexOf(applied, snapshot) < 0 || (entry.identity && indexOf(entry.identity, snapshot) < 0))) {
             if (!missingIdentities.has(sessionID)) {
@@ -208,6 +214,8 @@ export function createRouter(deps: RouterDeps): Router {
           if (blocked.has(sessionID)) return;
           await clearPending(sessionID, entry, signal);
           signal.throwIfAborted();
+          current = deps.snapshot();
+          if (current.revision !== snapshot.revision || !current.routingAllowed || current.config.mode !== capturedMode || current.config.feedback !== capturedFeedback) { states.delete(sessionID); return; }
           if (entry.stored.version === 2) {
             const tier = tiers.find(({ tier }) => tier.name === config.fallbackTier)?.tier ?? (snapshot.sourceFallback ? tiers[0]?.tier : undefined);
             if (!tier) throw new Error("Fallback tier unavailable");
@@ -216,6 +224,8 @@ export function createRouter(deps: RouterDeps): Router {
             await save(sessionID, saved, signal);
             if (signal.aborted) states.delete(sessionID);
             signal.throwIfAborted();
+            current = deps.snapshot();
+            if (current.revision !== snapshot.revision || !current.routingAllowed || current.config.mode !== capturedMode || current.config.feedback !== capturedFeedback) { states.delete(sessionID); return; }
             entry.stored = saved;
             entry.identity = applied;
             initial = true;
@@ -236,6 +246,8 @@ export function createRouter(deps: RouterDeps): Router {
             try {
               turns = await deps.readTurns(sessionID, signal);
               signal.throwIfAborted();
+              current = deps.snapshot();
+              if (current.revision !== snapshot.revision || !current.routingAllowed || current.config.mode !== capturedMode || current.config.feedback !== capturedFeedback) { states.delete(sessionID); return; }
               const promptText = ([...turns].reverse().find((turn) => turn.role === "user")?.text ?? "").trim();
               const signals: Signals = {
                 promptText,
@@ -250,6 +262,8 @@ export function createRouter(deps: RouterDeps): Router {
                 const spend = deps.ledger.snapshot(now());
                 const jev = tiny ? null : await deps.askJev({ signals, turns: turns.map((turn) => turn.text), spendTodayUsd: spend.todayUsd }, signal);
                 signal.throwIfAborted();
+                current = deps.snapshot();
+                if (current.revision !== snapshot.revision || !current.routingAllowed || current.config.mode !== capturedMode || current.config.feedback !== capturedFeedback) { states.delete(sessionID); return; }
                 const decision = jev ? { index: jev.index, kind: jev.kind as TaskKind, confidence: jev.confidence } : tiny ? null : classifyHeuristically(signals, tiers.length);
                 if (decision) { classifier = jev ? "jev" : "heuristic"; confidence = decision.confidence; }
                 if (jev?.costUsd) deps.ledger.record({ id: `classifier:${sessionID}:${now()}`, at: now(), costUsd: jev.costUsd });
@@ -265,6 +279,8 @@ export function createRouter(deps: RouterDeps): Router {
             }
           }
           signal.throwIfAborted();
+          current = deps.snapshot();
+          if (current.revision !== snapshot.revision || !current.routingAllowed || current.config.mode !== capturedMode || current.config.feedback !== capturedFeedback) { states.delete(sessionID); return; }
           const target = tiers[candidateIndex]?.tier;
           if (!target) return;
           const to: AppliedTier = { name: target.name, providerID: event.model.providerID, model: target.model, variant: target.variant };
@@ -281,6 +297,8 @@ export function createRouter(deps: RouterDeps): Router {
               await save(sessionID, saved, signal);
               if (signal.aborted) states.delete(sessionID);
               signal.throwIfAborted();
+              current = deps.snapshot();
+              if (current.revision !== snapshot.revision || !current.routingAllowed || current.config.mode !== capturedMode || current.config.feedback !== capturedFeedback) { states.delete(sessionID); return; }
               entry.stored = saved;
               state.lastRoutedTurn = state.turn;
             }
@@ -298,6 +316,8 @@ export function createRouter(deps: RouterDeps): Router {
           await save(sessionID, pending, signal);
           if (signal.aborted) states.delete(sessionID);
           signal.throwIfAborted();
+          current = deps.snapshot();
+          if (current.revision !== snapshot.revision || !current.routingAllowed || current.config.mode !== capturedMode || current.config.feedback !== capturedFeedback) { states.delete(sessionID); return; }
           entry.stored = pending;
           deps.log({ at: new Date(now()).toISOString(), sessionID, kind: event.kind, source, phase: "proposal", proposalID: proposal.id, from, to, reason: source });
         });
@@ -305,7 +325,7 @@ export function createRouter(deps: RouterDeps): Router {
         if (!proposal || !snapshot) return;
         const selected = proposal;
         const captured = snapshot;
-        const result: ConfirmResult = captured.config.feedback === "confirmation"
+        const result: ConfirmResult = (capturedFeedback as FeedbackMode) === "confirmation"
           ? await deps.confirm(selected, { signal, recordFormID: async (formID) => {
               await serial(sessionID, async () => {
                 signal.throwIfAborted();
@@ -324,15 +344,17 @@ export function createRouter(deps: RouterDeps): Router {
           const entry = states.get(sessionID);
           if (!entry || entry.stored.version !== 1 || entry.stored.transition?.id !== selected.id || entry.stored.transition.phase !== "pending") return;
           const latest = deps.snapshot();
-          const valid = !signal.aborted && active.get(sessionID) === controller && latest.revision === captured.revision && latest.routingAllowed && latest.config.mode === captured.config.mode && latest.config.feedback === captured.config.feedback && entry.runtime.turn === capturedTurn && entry.runtime.forcedTier === capturedForce && entry.identity !== null && equal(entry.identity, selected.from) && equal(entry.stored.applied, selected.from) && event.model.providerID === selected.to.providerID && latest.config.providers.includes(selected.to.providerID) && indexOf(selected.to, latest) >= 0;
+          const valid = !signal.aborted && active.get(sessionID) === controller && latest.revision === captured.revision && latest.routingAllowed && latest.config.mode === capturedMode && latest.config.feedback === capturedFeedback && entry.runtime.turn === capturedTurn && entry.runtime.forcedTier === capturedForce && entry.identity !== null && equal(entry.identity, selected.from) && equal(entry.stored.applied, selected.from) && event.model.providerID === selected.to.providerID && latest.config.providers.includes(selected.to.providerID) && indexOf(selected.to, latest) >= 0;
           if (!valid || result.kind === "invalidated") {
             if (!signal.aborted) deps.log({ at: new Date(now()).toISOString(), sessionID, kind: event.kind, source, phase: "decision", proposalID: selected.id, outcome: "invalidated" });
             await clearPending(sessionID, entry); return;
           }
-          deps.log({ at: new Date(now()).toISOString(), sessionID, kind: event.kind, source, phase: "decision", proposalID: selected.id, outcome: result.kind, ...(result.kind === "accepted" ? { via: captured.config.feedback === "confirmation" ? result.via : "automatic" } : {}) });
+          deps.log({ at: new Date(now()).toISOString(), sessionID, kind: event.kind, source, phase: "decision", proposalID: selected.id, outcome: result.kind, ...(result.kind === "accepted" ? { via: capturedFeedback === "confirmation" ? result.via : "automatic" } : {}) });
           if (result.kind === "error") {
             await clearPending(sessionID, entry);
             signal.throwIfAborted();
+            const current = deps.snapshot();
+            if (current.revision !== captured.revision || !current.routingAllowed || current.config.mode !== capturedMode || current.config.feedback !== capturedFeedback) { states.delete(sessionID); return; }
             serve(event, entry.runtime.index, sessionID, event.kind, "error", captured, { phase: "retained", outcome: "error", proposalID: selected.id });
             deps.emit({ sessionID, turn: capturedTurn, status: "error", from: selected.from, to: selected.to, reason: result.code });
             return;
@@ -343,6 +365,8 @@ export function createRouter(deps: RouterDeps): Router {
             await save(sessionID, saved, signal);
             if (signal.aborted) states.delete(sessionID);
             signal.throwIfAborted();
+            const current = deps.snapshot();
+            if (current.revision !== captured.revision || !current.routingAllowed || current.config.mode !== capturedMode || current.config.feedback !== capturedFeedback) { states.delete(sessionID); return; }
             entry.stored = saved;
             serve(event, entry.runtime.index, sessionID, event.kind, "rejected", captured, { phase: "retained", outcome: "rejected", proposalID: selected.id });
             deps.emit({ sessionID, turn: capturedTurn, status: "rejected", from: selected.from, to: selected.to, reason: source });
@@ -355,7 +379,7 @@ export function createRouter(deps: RouterDeps): Router {
           signal.throwIfAborted();
           entry.stored = applying;
           const afterApplying = deps.snapshot();
-          if (active.get(sessionID) !== controller || afterApplying.revision !== captured.revision || !afterApplying.routingAllowed || afterApplying.config.mode !== "auto" || afterApplying.config.feedback !== captured.config.feedback || indexOf(selected.from, afterApplying) < 0 || indexOf(selected.to, afterApplying) < 0) return;
+          if (active.get(sessionID) !== controller || afterApplying.revision !== captured.revision || !afterApplying.routingAllowed || afterApplying.config.mode !== "auto" || afterApplying.config.feedback !== capturedFeedback || indexOf(selected.from, afterApplying) < 0 || indexOf(selected.to, afterApplying) < 0) return;
           entry.runtime.index = candidateIndex;
           serve(event, candidateIndex, sessionID, event.kind, source, captured, {}, true);
           const { transition: _transition, lastRejected: _lastRejected, ...rest } = applying;

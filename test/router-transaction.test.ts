@@ -30,6 +30,41 @@ function fixture() {
 }
 const request = (sessionID: string) => ({ sessionID, kind: "primary", model: { providerID: "opencode-go", id: "auto", variant: undefined as string | undefined } });
 
+for (const stage of ["unchanged", "rejected", "error"] as const) {
+  for (const change of ["revision", "permission", "mode"] as const) {
+    test(`${stage} does not serve stale configuration after ${change} changes during an await`, async () => {
+      const h = fixture(); let allowed = true;
+      const snapshot = h.deps.snapshot;
+      h.deps.snapshot = () => ({ ...snapshot(), routingAllowed: allowed });
+      const sessionID = `${stage}-${change}`;
+      await h.store.save(sessionID, { version: 1, applied: { name: "quick", providerID: "opencode-go", model: "glm-5.3-flash", variant: "low" }, configRevision: 0, turn: 0 });
+      let release!: () => void; let started!: () => void;
+      const ready = new Promise<void>((resolve) => { started = resolve; });
+      const gate = () => new Promise<void>((resolve) => { release = resolve; started(); });
+      if (stage === "unchanged") h.deps.askJev = async () => ({ index: 0, kind: "chat", confidence: 1, costUsd: 0 });
+      if (stage === "rejected") h.deps.confirm = async () => ({ kind: "rejected" });
+      if (stage === "error") {
+        h.deps.confirm = async (_proposal, context) => { await context.recordFormID("frm_test"); return { kind: "error", code: "offline" }; };
+        h.deps.cancelForm = async () => { await gate(); };
+      } else {
+        h.deps.stateStore = { ...h.store, save: async (id, value, signal) => {
+          await h.store.save(id, value, signal);
+          if (value.version === 1 && (stage === "unchanged" ? value.lastRoutedTurn === 0 && !value.transition : !!value.lastRejected)) await gate();
+        } };
+      }
+      const event = request(sessionID);
+      const operation = createRouter(h.deps).onModelResolve(event);
+      await ready;
+      if (change === "revision") h.revise();
+      if (change === "permission") allowed = false;
+      if (change === "mode") h.config.mode = "off";
+      release(); await operation;
+      expect(event.model.id).toBe("auto");
+      expect(h.events).toEqual([]);
+    });
+  }
+}
+
 for (const stage of ["unchanged", "rejected", "final"] as const) {
   test(`abort between save and caller prevents late ${stage} effects`, async () => {
     const h = fixture();
