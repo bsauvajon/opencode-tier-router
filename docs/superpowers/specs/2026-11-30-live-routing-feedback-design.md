@@ -122,6 +122,14 @@ questions et décisions contradictoires ; les sessions restent indépendantes.
 - Une interruption ou un crash entre l'intention durable `applying` et le
   checkpoint durable de sélection laisse un état ambigu qui bloque les
   transitions suivantes ; ne jamais le convertir en sélection ou refus supposé.
+- Échec de stockage après le checkpoint final : l'état durable valide fait
+  autorité. Si l'écriture de sélection a commité puis rejette et que la
+  restauration d'`applying` échoue elle aussi, la reprise considère `selected`
+  comme la sélection du routeur et non comme un état ambigu. Seul un état
+  durable `applying` bloque. Compromis assumé (arbitrage utilisateur du
+  2026-12-01) : il évite un blocage définitif quand la restauration du marqueur
+  conservateur est impossible, sans prétendre prouver l'exécution ni le modèle
+  final après les autres hooks.
 
 ## Vérification et documentation
 
