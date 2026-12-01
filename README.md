@@ -237,7 +237,8 @@ As a result the budget remains an **estimate**, not an invoice.
   provided. On recovery, a valid durable `selected` state remains authoritative;
   it still does not prove execution. If an ambiguous `applying` state contains a
   form ID, recovery attempts targeted cancellation on a best-effort basis without
-  clearing the state or unblocking the transition.
+  clearing the state or unblocking the transition. While blocked, prompt turns do
+  not change that saved state and force requests are rejected.
 - If a session's selected identity is missing from the current configuration,
   the router does not substitute another tier or erase the saved identity. It
   logs an `identity_missing` metadata diagnostic once while the condition

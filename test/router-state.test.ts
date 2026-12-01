@@ -118,6 +118,9 @@ for (const fails of [false, true]) test(`applying recovery cancels its form and 
     expect(request.model.id).toBe("auto");
     expect(await h.stateStore.load("ambiguous")).toEqual(state);
   }
+  await router.onPrompt({ sessionID: "ambiguous" });
+  await expect(router.setForced("ambiguous", "max")).rejects.toThrow(/ambiguous/i);
+  expect(await h.stateStore.load("ambiguous")).toEqual(state);
   expect(h.cancelled).toEqual(["ambiguous:frm_old"]);
 });
 

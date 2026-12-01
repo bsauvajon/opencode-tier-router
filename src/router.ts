@@ -391,6 +391,7 @@ export function createRouter(deps: RouterDeps): Router {
         const snapshot = deps.snapshot();
         const entry = await stateFor(event.sessionID, snapshot, context?.signal);
         context?.signal.throwIfAborted();
+        if (blocked.has(event.sessionID) || entry.stored.transition?.phase === "applying") return;
         await clearPending(event.sessionID, entry, context?.signal);
         context?.signal.throwIfAborted();
         const saved = { ...entry.stored, turn: entry.stored.turn + 1 };
@@ -408,6 +409,7 @@ export function createRouter(deps: RouterDeps): Router {
         const snapshot = deps.snapshot();
         const entry = await stateFor(sessionID, snapshot, signal);
         signal?.throwIfAborted();
+        if (blocked.has(sessionID) || entry.stored.transition?.phase === "applying") throw new Error("routing transition is ambiguous");
         await clearPending(sessionID, entry, signal);
         signal?.throwIfAborted();
         const { forcedTier: _forcedTier, ...rest } = entry.stored;

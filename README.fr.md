@@ -241,7 +241,8 @@ Conséquence : le budget reste une **estimation**, pas une facture.
   automatique n'est fournie. À la reprise, un état durable `selected` valide fait
   autorité ; il ne prouve toujours pas l'exécution. Si l'état `applying` ambigu
   contient un identifiant de formulaire, la reprise tente son annulation ciblée au
-  mieux, sans effacer l'état ni débloquer la transition.
+  mieux, sans effacer l'état ni débloquer la transition. Pendant le blocage, les
+  tours de prompt ne modifient pas cet état et les demandes de forçage sont refusées.
 - Si l'identité sélectionnée d'une session manque dans la configuration courante,
   le routeur ne lui substitue pas un autre palier et n'efface pas l'identité
   enregistrée. Il journalise une seule fois le diagnostic de métadonnées
