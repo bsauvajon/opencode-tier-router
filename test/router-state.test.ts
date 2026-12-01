@@ -123,6 +123,19 @@ test("missing identity is reported even while an applying transition remains blo
   expect(logs.filter((line) => line.source === "identity_missing")).toHaveLength(1);
 });
 
+for (const field of ["name", "model", "variant"] as const) test(`changed ${field} reports the missing identity without substitution`, async () => {
+  const h = fixture(); const logs: Record<string, unknown>[] = [];
+  const state = stored(pro); await h.stateStore.save("changed-identity", state);
+  h.config.tiers = h.config.tiers.map((tier) => tier.name === "pro" ? { ...tier, [field]: "different" } : tier);
+  h.deps.log = (line) => { logs.push(line); };
+  const router = createRouter(h.deps); const request = event("changed-identity");
+  await router.onModelResolve(request);
+  expect(request.model.id).toBe("auto");
+  expect(await h.stateStore.load("changed-identity")).toEqual(state);
+  expect(logs.filter((line) => line.source === "identity_missing")).toHaveLength(1);
+  expect(router.status("changed-identity")).toMatchObject({ unavailable: true, tier: pro });
+});
+
 test("prompt turns persist across router instances", async () => {
   const h = fixture();
   await createRouter(h.deps).onPrompt({ sessionID: "turns" });

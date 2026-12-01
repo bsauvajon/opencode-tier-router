@@ -240,6 +240,14 @@ test("routing errors do not put arbitrary exception text in phase logs", async (
   expect(JSON.stringify(logs)).not.toContain("PROMPT_SECRET_123");
 });
 
+test("information mode records automatic acceptance rather than a form reply", async () => {
+  const h = fixture(); const logs: Record<string, unknown>[] = [];
+  h.config.feedback = "information";
+  h.deps.log = (line) => { logs.push(line); };
+  await createRouter(h.deps).onModelResolve(request("log-automatic"));
+  expect(logs.find((line) => line.phase === "decision")).toMatchObject({ outcome: "accepted", via: "automatic" });
+});
+
 test("failed final checkpoint leaves applying and blocks subsequent selection", async () => {
   const h = fixture();
   const logs: Record<string, unknown>[] = [];
