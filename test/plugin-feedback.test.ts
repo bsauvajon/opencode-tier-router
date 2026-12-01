@@ -70,8 +70,9 @@ if (!process.env.TIER_ROUTER_INTEGRATION_CHILD) {
     }, { preconnect: originalFetch.preconnect }) as typeof fetch;
     let release!: () => void;
     let entered!: () => void;
+    let operationSignal: AbortSignal | undefined;
     const gateEntered = new Promise<void>((resolve) => { entered = resolve; });
-    const wait = (signal: AbortSignal) => new Promise<void>((resolve) => { release = resolve; entered(); signal.addEventListener("abort", () => {}, { once: true }); });
+    const wait = (signal: AbortSignal) => new Promise<void>((resolve) => { operationSignal = signal; release = resolve; entered(); });
     const models = ["glm-5.3-flash", "deepseek-v4.1-flash", "mimo-v2.6-pro", "qwen4-max", "kimi-k3.1-pro", "gemini-4-argon"].map((modelID) => ({
       providerID: "opencode-go", modelID, variants: [{ id: "low" }, { id: "high" }],
       cost: [{ input: 1, output: 1, cache: { read: 0, write: 0 } }], limit: { context: 1_000_000, output: 16_000 },
@@ -106,7 +107,7 @@ if (!process.env.TIER_ROUTER_INTEGRATION_CHILD) {
     expect(typeof (plugin as any).effect).toBe("function");
     await Effect.runPromise(Effect.provideService((plugin as any).effect(ctx), Scope.Scope, scope));
     const run = (event: any, controller = new AbortController()) => Effect.runPromise(hooks.get("experimental.model.resolve")!(event), { signal: controller.signal }).catch(() => undefined);
-    return { data, emitted, rpc, hooks, inputEvents, gateEntered, active, subscription: () => ({ started: subscriptionStarted, stopped: subscriptionStopped }), release: () => release(), run,
+    return { data, emitted, rpc, hooks, inputEvents, gateEntered, active, subscription: () => ({ started: subscriptionStarted, stopped: subscriptionStopped }), signal: () => operationSignal, release: () => release(), run,
       formCreated, formID: () => formID, lateReply: () => send({ id: "evt_reply", created: 1, type: "form.replied", location: { directory: "/project" }, data: { id: formID, sessionID: "ses_confirmation", answer: { decision: "accept" } } }), fireTimeout: () => timerCallback?.(),
       close: async () => { await Effect.runPromise(Scope.close(scope, Exit.void)); Service.discover = originalDiscover; globalThis.fetch = originalFetch; globalThis.setTimeout = originalTimeout; globalThis.clearTimeout = originalClearTimeout; }, configPath: CONFIG_PATH };
   }
@@ -146,11 +147,23 @@ if (!process.env.TIER_ROUTER_INTEGRATION_CHILD) {
 
   for (const gate of ["get", "set", "classifier", "context"] as const) test(`interrupting ${gate} prevents late selection`, async () => {
     const f = await setup({ gate }); const request = event(`ses_${gate}`); const controller = new AbortController();
-    const fiber = f.run(request, controller); await f.gateEntered; controller.abort(); await fiber; f.release();
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(request.model.id).toBe("auto");
-    expect(f.emitted).toEqual([]);
-    await f.close();
+    const fiber = f.run(request, controller); await f.gateEntered; controller.abort(); await fiber;
+    try {
+      try { expect(f.signal()?.aborted).toBe(true); } finally { f.release(); }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      if (gate === "set") expect(f.data.has(`tier-router:session:${request.sessionID}`)).toBe(false);
+      expect(request.model.id).toBe("auto");
+      expect(f.emitted).toEqual([]);
+    } finally { await f.close(); }
+  });
+
+  test("interrupted storage write cannot commit after release", async () => {
+    const f = await setup({ gate: "set" }); const request = event("ses_late_write"); const controller = new AbortController();
+    try {
+      const fiber = f.run(request, controller); await f.gateEntered; controller.abort(); await fiber; f.release();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(f.data.has("tier-router:session:ses_late_write")).toBe(false);
+    } finally { await f.close(); }
   });
 
   test("storage failure rejects the prompt hook instead of being treated as an absent session", async () => {
