@@ -133,7 +133,7 @@ export default Plugin.define({
       emit: () => {},
       ledger,
       log,
-      askJev: (input) =>
+      askJev: (input, signal) =>
         askJev(
           {
             decisions: (request) => ctx.experimental.generate.decisions(request as never),
@@ -141,6 +141,7 @@ export default Plugin.define({
             onError: (message) => log({ at: new Date().toISOString(), source: "jev-error", message }),
           },
           input,
+          signal,
         ),
       readTurns: async (sessionID, signal) => {
         signal?.throwIfAborted();

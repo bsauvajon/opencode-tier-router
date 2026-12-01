@@ -4,6 +4,8 @@ import { fakeDeps } from "./helpers";
 import { createSessionStateStore } from "../src/session-state";
 import type { ConfirmResult, Proposal } from "../src/confirmation";
 import type { RoutingEvent, StoredSession } from "../src/types";
+import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
 
 const resolve = (sessionID: string, kind: string, id = "auto") => ({
   sessionID,
@@ -257,6 +259,99 @@ test("changement de configuration pendant confirmation invalide la proposition",
   const event = resolve("ses_revision", "primary");
   await createRouter(h.deps).onModelResolve(event, context());
   expect(event.model.id).toBe("auto");
+});
+
+test("arrêt pendant lecture ne déclenche ni classifieur ni mutation tardive", async () => {
+  const h = gated();
+  let finish!: (turns: Array<{ role: "user"; text: string }>) => void;
+  let started!: () => void;
+  let received: AbortSignal | undefined;
+  const reading = new Promise<void>((resolve) => { started = resolve; });
+  h.deps.readTurns = (_sessionID, signal) => { received = signal; started(); return new Promise((resolve) => { finish = resolve; }); };
+  const controller = new AbortController();
+  const event = resolve("ses_stop", "primary");
+  const operation = (createRouter(h.deps as any).onModelResolve as any)(event, { signal: controller.signal });
+  await reading; controller.abort(); finish([{ role: "user", text: "implémente ce changement maintenant" }]);
+  await operation;
+  expect(event.model.id).toBe("auto");
+  expect(h.proposals).toHaveLength(0);
+  expect(h.deps.calls).toBe(0);
+  expect(received?.aborted).toBe(true);
+  expect(h.events).toEqual([]);
+});
+
+test("arrêt pendant classification ignore résultat ou erreur tardive", async () => {
+  for (const outcome of ["result", "error"] as const) {
+    const h = gated();
+    let finish!: () => void;
+    let started!: () => void;
+    let received: AbortSignal | undefined;
+    let recorded = 0;
+    const ready = new Promise<void>((resolve) => { started = resolve; });
+    h.deps.ledger = { ...h.deps.ledger, record: () => { recorded++; } };
+    h.deps.askJev = (_input, signal) => {
+      received = signal;
+      started();
+      return new Promise((resolve, reject) => {
+        finish = () => outcome === "result"
+          ? resolve({ index: 3, kind: "implement", confidence: 1, costUsd: 0.001 })
+          : reject(new Error("model not found"));
+      });
+    };
+    const controller = new AbortController();
+    const event = resolve(`ses_stop_${outcome}`, "primary");
+    const operation = createRouter(h.deps).onModelResolve(event, { signal: controller.signal });
+    await ready;
+    controller.abort();
+    finish();
+    await operation;
+    expect(received?.aborted).toBe(true);
+    expect(event.model.id).toBe("auto");
+    expect(h.proposals).toEqual([]);
+    expect(h.events).toEqual([]);
+    expect(recorded).toBe(0);
+  }
+});
+
+test("plugin libère le routeur quand un prompt interrompt un classifieur bloqué", async () => {
+  const home = mkdtempSync(join(process.cwd(), ".superpowers/sdd/2026-11-30-live-routing-feedback/abort-test-"));
+  const script = `
+    import plugin from './index.ts';
+    const hooks = new Map(), values = new Map();
+    const source = { providerID: 'opencode-go', modelID: 'glm-5.3-flash', variants: [], cost: [{ input: 1, output: 1 }], limit: { context: 100000, output: 10000 } };
+    let started, release;
+    const ready = new Promise((resolve) => { started = resolve; });
+    const decision = new Promise((resolve) => { release = resolve; });
+    const ctx = {
+      app: { version: 'test' }, location: { directory: process.cwd() }, options: {},
+      model: { list: async () => ({ data: [source] }), transform: async (fn) => fn({ get: () => source, update: () => {} }) },
+      storage: { get: async (k) => values.get(k), set: async (k, v) => values.set(k, v) },
+      rpc: { register: async () => ({ events: { emit: async () => {} }, dispose: async () => {} }) },
+      command: { transform: async (fn) => fn({ add() {} }) }, tool: { transform: async (fn) => fn({ add() {} }) },
+      session: { hook: async (name, fn) => hooks.set(name, fn), context: async () => [{ type: 'user', text: 'implémente ce changement maintenant' }], synthetic: async () => {} },
+      event: { subscribe: async function* () {} }, experimental: { generate: { decisions: () => { started(); return decision; } } },
+    };
+    const cleanup = await plugin.setup(ctx);
+    const request = { sessionID: 'abort', kind: 'primary', model: { providerID: 'opencode-go', id: 'auto' } };
+    const resolving = hooks.get('experimental.model.resolve')(request);
+    await ready;
+    const prompt = hooks.get('prompt')({ sessionID: 'abort' });
+    let timer;
+    const released = await Promise.race([prompt.then(() => true), new Promise((resolve) => { timer = setTimeout(() => resolve(false), 200); })]);
+    clearTimeout(timer);
+    release({ answers: [] });
+    await Promise.all([resolving, prompt]);
+    console.log(JSON.stringify({ released, model: request.model.id }));
+    await cleanup();
+  `;
+  try {
+    const child = Bun.spawn([process.execPath, "-e", script], { cwd: process.cwd(), env: { ...process.env, HOME: home }, stdout: "pipe", stderr: "pipe" });
+    const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+    expect({ code, stderr }).toEqual({ code: 0, stderr: "" });
+    expect(JSON.parse(stdout)).toEqual({ released: true, model: "auto" });
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
 });
 
 test("résolutions simultanées : seule la proposition la plus récente est appliquée", async () => {
