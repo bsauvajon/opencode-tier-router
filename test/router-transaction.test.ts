@@ -44,6 +44,7 @@ test("refusal survives config store restart but changed config, turn or target p
     const proposals: Proposal[] = [];
     h.deps.confirm = async (proposal) => { proposals.push(proposal); return { kind: "rejected" }; };
     await createRouter(h.deps).onModelResolve(request("refusal"));
+    expect((await h.store.load("refusal"))?.lastRejected).toMatchObject({ configFingerprint: expect.stringMatching(/^[a-f0-9]{64}$/) });
     configStore = await openConfigStore({ path, options: {} });
     expect(configStore.snapshot().revision).toBe(0);
     await createRouter(h.deps).onModelResolve(request("refusal"));
@@ -224,7 +225,7 @@ test("config changes during applying leave a blocking durable transition", async
       if (value.version === 1 && value.transition?.phase === "applying") {
         if (change === "off") h.config.mode = "off";
         if (change === "removed") h.config.tiers = h.config.tiers.filter((tier) => tier.name !== "pro");
-        h.revise();
+        if (change === "revision") h.revise();
       }
     } };
     const router = createRouter(h.deps);

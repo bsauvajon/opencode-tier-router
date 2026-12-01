@@ -177,6 +177,10 @@ Conséquence : le budget reste une **estimation**, pas une facture.
 
 ## Limites connues
 
+- En mode confirmation, une erreur de communication conserve le palier courant et
+  signale l'erreur. Un refus n'est pas redemandé au même tour pour la même
+  configuration et la même cible, même après redémarrage. Un changement interrompu
+  ou invalidé après le checkpoint durable `applying` bloque les changements suivants.
 - L'écran de réglages utilise l'API GUI expérimentale (`./gui-experimental`) : un renommage peut casser la page jusqu'à mise à jour du plugin.
 - `experimental.model.resolve` et `experimental.generate.decisions` sont marqués
   expérimentaux : une évolution d'OpenCode peut les casser. Le plugin journalise

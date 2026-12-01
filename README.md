@@ -178,6 +178,10 @@ As a result the budget remains an **estimate**, not an invoice.
 
 ## Known limitations
 
+- In confirmation mode, a communication error keeps the current tier and reports
+  an error. A refusal is not repeated in the same turn for the same configuration
+  and target, including after a restart. An interrupted or invalidated change
+  after the durable `applying` checkpoint blocks subsequent changes.
 - The settings screen uses the experimental GUI plugin API (`./gui-experimental`); a rename there can break the page until the plugin is updated.
 - `experimental.model.resolve` and `experimental.generate.decisions` are marked
   experimental: an OpenCode change can break them. The plugin logs the error and
