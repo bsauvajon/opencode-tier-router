@@ -247,7 +247,8 @@ Conséquence : le budget reste une **estimation**, pas une facture.
   enregistrée. Il journalise une seule fois le diagnostic de métadonnées
   `identity_missing` tant que la situation persiste ; après chargement de la
   session, `/tier-router` indique que l'identité est indisponible au lieu
-  d'affirmer qu'aucune requête n'a été routée.
+  d'affirmer qu'aucune requête n'a été routée. Avant chargement de la session, la
+  commande indique seulement que le statut de routage est indisponible.
 - L'écran de réglages utilise l'API GUI expérimentale (`./gui-experimental`) : un renommage peut casser la page jusqu'à mise à jour du plugin.
 - `experimental.model.resolve` et `experimental.generate.decisions` sont marqués
   expérimentaux : une évolution d'OpenCode peut casser l'intégration.

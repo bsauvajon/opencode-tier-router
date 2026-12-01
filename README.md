@@ -242,7 +242,8 @@ As a result the budget remains an **estimate**, not an invoice.
   the router does not substitute another tier or erase the saved identity. It
   logs an `identity_missing` metadata diagnostic once while the condition
   persists; after the session is loaded, `/tier-router` reports the unavailable
-  identity instead of claiming there was no routed request.
+  identity instead of claiming there was no routed request. Before the session is
+  loaded, the command only reports that routing status is unavailable.
 - The settings screen uses the experimental GUI plugin API (`./gui-experimental`); a rename there can break the page until the plugin is updated.
 - `experimental.model.resolve` and `experimental.generate.decisions` are marked
   experimental: an OpenCode change can break the integration.

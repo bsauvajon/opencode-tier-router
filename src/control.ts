@@ -45,7 +45,7 @@ export function createControl(deps: ControlDeps): Control {
       description: "Show the active routing tier, mode and spend; /tier-router last shows the last decision",
       async execute({ sessionID }) {
         const status = deps.router.status(sessionID);
-        const text = status ? formatStatus(status) : "tier-router: no routed request yet in this session";
+        const text = status ? formatStatus(status) : "tier-router: no routing status available in this session";
         await deps.notify(sessionID, text);
       },
     },

@@ -83,6 +83,18 @@ test("removed or changed selected identity blocks instead of substituting", asyn
   expect(lines.filter((line) => line.source === "identity_missing")).toHaveLength(2);
 });
 
+test("command does not claim no routed request before a persisted session is loaded", async () => {
+  const h = fixture(); const original = stored(pro);
+  await h.stateStore.save("not-loaded", original);
+  h.config.tiers = h.config.tiers.filter((tier) => tier.name !== "pro");
+  const notices: string[] = [];
+  const control = createControl({ router: createRouter(h.deps), config: h.config, notify: async (_id, text) => { notices.push(text); } });
+  await control.command.execute({ sessionID: "not-loaded", prompt: { text: "" } });
+  expect(notices[0]).not.toContain("no routed request yet");
+  expect(notices[0]).toMatch(/status.*available/i);
+  expect(await h.stateStore.load("not-loaded")).toEqual(original);
+});
+
 test("pending recovery cancels its form and durably clears transition", async () => {
   const h = fixture();
   await h.stateStore.save("pending", { ...stored(pro), transition: { id: "t", from: pro, to: quick, phase: "pending", formID: "frm_old" } });
