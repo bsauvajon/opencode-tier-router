@@ -252,6 +252,12 @@ export function createRouter(deps: RouterDeps): Router {
             return;
           }
           if (equal(from, to)) {
+            if (routed) {
+              const saved: StoredSession = { ...entry.stored, lastRoutedTurn: state.turn };
+              await save(sessionID, saved, signal);
+              entry.stored = saved;
+              state.lastRoutedTurn = state.turn;
+            }
             serve(event, state.index, sessionID, event.kind, source, snapshot);
             if (initial) deps.emit({ sessionID, turn: state.turn, status: "selected", to, reason: source });
             return;

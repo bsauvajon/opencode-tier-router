@@ -119,6 +119,27 @@ test("unchanged selection, off, shadow and unconfigured provider never ask", asy
   expect(count).toBe(0);
 });
 
+test("unchanged routed decision prevents another downgrade in the same turn after restart", async () => {
+  const h = fixture();
+  h.config.feedback = "information";
+  await h.store.save("sticky-turn", { version: 1, applied: { name: "pro", providerID: "opencode-go", model: "qwen4-max", variant: "high" }, configRevision: 0, turn: 1 });
+  let index = 3;
+  h.deps.askJev = async () => ({ index, kind: "chat", confidence: 1, costUsd: 0 });
+  const router = createRouter(h.deps);
+  const first = request("sticky-turn");
+  await router.onModelResolve(first);
+  expect(first.model.id).toBe("qwen4-max");
+  expect(await h.store.load("sticky-turn")).toMatchObject({ lastRoutedTurn: 1 });
+  index = 0;
+  const second = request("sticky-turn");
+  await router.onModelResolve(second);
+  expect(second.model.id).toBe("qwen4-max");
+  const resumed = request("sticky-turn");
+  await createRouter(h.deps).onModelResolve(resumed);
+  expect(resumed.model.id).toBe("qwen4-max");
+  expect(h.events).toEqual([]);
+});
+
 test("transport error and failed pending or form ID writes never select or count as refusal", async () => {
   for (const failure of ["transport", "pending", "form"] as const) {
     const h = fixture();
