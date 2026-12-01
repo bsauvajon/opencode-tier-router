@@ -122,6 +122,7 @@ test("unchanged selection, off, shadow and unconfigured provider never ask", asy
 test("transport error and failed pending or form ID writes never select or count as refusal", async () => {
   for (const failure of ["transport", "pending", "form"] as const) {
     const h = fixture();
+    await h.store.save(failure, { version: 1, applied: { name: "pro", providerID: "opencode-go", model: "qwen4-max", variant: "high" }, configRevision: 0, turn: 1, forcedTier: "quick" });
     let attempts = 0;
     h.deps.stateStore = { ...h.store, save: async (id, value, signal) => {
       if (value.version === 1 && value.transition?.phase === "pending" && (failure === "pending" || (failure === "form" && value.transition.formID))) throw new Error("storage failure");
@@ -134,7 +135,11 @@ test("transport error and failed pending or form ID writes never select or count
     };
     const first = request(failure);
     await createRouter(h.deps).onModelResolve(first);
-    expect(first.model.id).toBe("auto");
+    expect(first.model.id).toBe(failure === "transport" ? "qwen4-max" : "auto");
+    if (failure === "transport") {
+      expect(first.model.variant).toBe("high");
+      expect(h.events.map((event) => event.status)).toEqual(["error"]);
+    }
     expect(h.events.some((event) => event.status === "selected" || event.status === "rejected")).toBe(false);
     expect((await h.store.load(failure))?.lastRejected).toBeUndefined();
     expect(attempts).toBe(failure === "pending" ? 0 : 1);

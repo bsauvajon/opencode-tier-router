@@ -289,6 +289,7 @@ export function createRouter(deps: RouterDeps): Router {
           if (!valid || result.kind === "invalidated") { await clearPending(sessionID, entry); return; }
           if (result.kind === "error") {
             await clearPending(sessionID, entry);
+            serve(event, entry.runtime.index, sessionID, event.kind, "error", captured);
             deps.emit({ sessionID, turn: capturedTurn, status: "error", from: selected.from, to: selected.to, reason: result.code });
             return;
           }
