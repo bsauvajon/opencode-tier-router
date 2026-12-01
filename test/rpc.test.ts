@@ -113,6 +113,13 @@ test("status signale un routage inactif", async () => {
   expect(out.fileErrors).toContain("no priced tier");
 });
 
+test("status conserve le routage actif avec une erreur catalogue si deux paliers restent utilisables", async () => {
+  const { handlers } = await setup({ checkTiers: () => ["unknown variant"] });
+  const out = await handlers.status({});
+  expect(out.routingActive).toBe(true);
+  expect(out.fileErrors).toContain("unknown variant");
+});
+
 test("probeClassifier rapporte une erreur sans lever", async () => {
   const { handlers } = await setup({
     probe: async () => {
