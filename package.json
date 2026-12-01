@@ -17,6 +17,7 @@
   },
   "exports": {
     ".": "./index.ts",
+    "./tui": "./src/tui.ts",
     "./gui-experimental": "./dist/gui-experimental.cjs",
     "./rpc": "./src/rpc.ts"
   },

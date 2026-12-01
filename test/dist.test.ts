@@ -5,7 +5,7 @@ const BUNDLE = "dist/gui-experimental.cjs";
 
 const newestSourceMtime = (): number => {
   const glob = new Bun.Glob("src/gui/**/*.{ts,tsx}");
-  let newest = statSync("src/gui.tsx").mtimeMs;
+  let newest = Math.max(statSync("src/gui.tsx").mtimeMs, statSync("src/rpc.ts").mtimeMs);
   for (const file of glob.scanSync({ cwd: process.cwd() })) {
     const mtime = statSync(file).mtimeMs;
     if (mtime > newest) newest = mtime;

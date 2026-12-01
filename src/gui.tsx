@@ -1,4 +1,4 @@
-import { onCleanup, onMount, Show } from "solid-js";
+import { createEffect, onCleanup, onMount, Show } from "solid-js";
 import { Plugin, SettingsPage } from "@opencode/plugin/gui";
 import { TierRouterRpc } from "./rpc";
 import { createApi } from "./gui/api";
@@ -6,6 +6,7 @@ import { Advanced } from "./gui/advanced";
 import { ModeBudget } from "./gui/budget";
 import { StatusBlock } from "./gui/status";
 import { TiersEditor, tierProblems } from "./gui/tiers";
+import type { AppliedTier, RoutingEvent } from "./types";
 
 const en = {
   title: "Tier Router",
@@ -158,6 +159,47 @@ export default Plugin.define({
 
     const problems = () =>
       api.config() ? tierProblems(api.config()!.tiers, variantsOf, t) : [];
+
+    if (ctx.app.platform === "desktop") {
+      const seen = new Set<string>();
+      const selected = new Map<string, string>();
+      const simulated = new Map<string, string>();
+      const latest = new Map<string, number>();
+      createEffect(() => {
+        const server = ctx.servers.list().map((id) => ctx.servers.get(id)).find((item) => item?.builtin);
+        if (!server?.connected) return;
+        const client = ctx.client;
+        let current = true;
+        const stop = client.rpc(TierRouterRpc).events.on("routing", (event) => {
+          if (!current || ctx.client !== client || !server.connected) return;
+          const session = ctx.sessions.current();
+          const data = event.data as unknown as RoutingEvent;
+          if (!session || !session.server.builtin || session.id !== data.sessionID || event.location.directory !== session.location?.directory || seen.has(event.id) || event.created < (latest.get(data.sessionID) ?? 0)) return;
+          seen.add(event.id);
+          latest.set(data.sessionID, event.created);
+          const identity = (tier: AppliedTier) => JSON.stringify([tier.name, tier.providerID, tier.model, tier.variant]);
+          const describe = (tier: AppliedTier) => `${tier.name} (${tier.model}, variante ${tier.variant ?? "aucune"})`;
+          if (!data.to || !["selected", "simulated", "rejected", "error"].includes(data.status)) return;
+          const to = identity(data.to);
+          if ((data.status === "selected" || data.status === "simulated") && data.from && identity(data.from) === to) return;
+          if (data.status === "selected") {
+            if (selected.get(data.sessionID) === to) return;
+            selected.set(data.sessionID, to);
+          }
+          if (data.status === "simulated") {
+            const change = `${data.from ? identity(data.from) : ""}:${to}`;
+            if (simulated.get(data.sessionID) === change) return;
+            simulated.set(data.sessionID, change);
+          }
+          const transition = `${data.from ? `${describe(data.from)} → ` : ""}${describe(data.to)}`;
+          const title = data.status === "selected" ? `Tier Router a sélectionné ${transition} : ${data.reason}`
+            : data.status === "simulated" ? `Simulation : Tier Router aurait sélectionné ${transition} : ${data.reason}`
+            : `Tier Router a conservé ${data.from ? describe(data.from) : "le palier courant"} ; ${data.status === "rejected" ? "changement refusé" : "erreur"} vers ${describe(data.to)} : ${data.reason}`;
+          ctx.toast.show({ title, variant: data.status === "error" ? "error" : "default" });
+        });
+        onCleanup(() => { current = false; stop(); });
+      });
+    }
 
     onMount(() => {
       void api.refresh().catch(() => undefined);
