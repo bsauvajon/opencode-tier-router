@@ -22,6 +22,11 @@ const en = {
   "state.month": "This month",
   "state.days": "Last days with decisions",
   "state.decisions": "Recent decisions",
+  "state.cascade": "Cascade gate",
+  "state.cascade.accepted": "accepted",
+  "state.cascade.rejected": "would escalate",
+  "state.cascade.escalated": "escalated",
+  "state.cascade.rate": "Virtual escalation over recent gated steps",
   "state.optionsIgnored":
     "Options in opencode.json were migrated into the config file once and are now ignored; remove them from opencode.json.",
   "section.mode": "Mode",
@@ -100,6 +105,11 @@ const fr: typeof en = {
   "state.month": "Ce mois",
   "state.days": "Jours avec décisions",
   "state.decisions": "Décisions récentes",
+  "state.cascade": "Gate de cascade",
+  "state.cascade.accepted": "accepté",
+  "state.cascade.rejected": "escaladerait",
+  "state.cascade.escalated": "escaladé",
+  "state.cascade.rate": "Escalade virtuelle sur les dernières étapes gatées",
   "state.optionsIgnored":
     "Les options d'opencode.json ont été migrées une fois dans le fichier de config et sont désormais ignorées ; supprime-les d'opencode.json.",
   "section.mode": "Mode",
