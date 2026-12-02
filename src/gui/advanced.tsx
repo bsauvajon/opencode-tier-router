@@ -141,6 +141,50 @@ export function Advanced(props: { api: Api; ui: Ui; t: (key: string) => string }
         </For>
       </props.ui.SettingsSection>
 
+      <props.ui.SettingsSection title={props.t("section.cascade")} footer={<span>{props.t("cascade.detail")}</span>}>
+        <props.ui.SettingsRow id="cascade-mode" title={props.t("cascade.mode")}>
+          <props.ui.Select
+            label={props.t("cascade.mode")}
+            value={config()?.cascade?.mode ?? "off"}
+            options={[
+              { value: "off", label: props.t("mode.off") },
+              { value: "shadow", label: props.t("mode.shadow") },
+              { value: "auto", label: props.t("mode.auto") },
+            ]}
+            onChange={(value) => props.api.patchNested("cascade", { mode: value })}
+          />
+        </props.ui.SettingsRow>
+        <props.ui.SettingsRow id="cascade-target" title={props.t("cascade.target")}>
+          <props.ui.Select
+            label={props.t("cascade.target")}
+            value={config()?.cascade?.targetTier ?? tierNames()[0]}
+            options={tierNames().map((name) => ({ value: name, label: name }))}
+            onChange={(value) => props.api.patchNested("cascade", { targetTier: value })}
+          />
+        </props.ui.SettingsRow>
+        <props.ui.SettingsRow id="cascade-threshold" title={props.t("cascade.threshold")}>
+          <props.ui.TextInput
+            label={props.t("cascade.threshold")}
+            value={config()?.cascade?.gateThreshold?.toString() ?? ""}
+            onInput={(text) => props.api.patchNested("cascade", { gateThreshold: numberFrom(text) ?? 0.5 })}
+          />
+        </props.ui.SettingsRow>
+        <props.ui.SettingsRow id="cascade-gate-timeout" title={props.t("cascade.gateTimeout")}>
+          <props.ui.TextInput
+            label={props.t("cascade.gateTimeout")}
+            value={config()?.cascade?.gateTimeoutMs?.toString() ?? ""}
+            onInput={(text) => props.api.patchNested("cascade", { gateTimeoutMs: numberFrom(text) ?? 1_500 })}
+          />
+        </props.ui.SettingsRow>
+        <props.ui.SettingsRow id="cascade-fetch-timeout" title={props.t("cascade.fetchTimeout")}>
+          <props.ui.TextInput
+            label={props.t("cascade.fetchTimeout")}
+            value={config()?.cascade?.fetchTimeoutMs?.toString() ?? ""}
+            onInput={(text) => props.api.patchNested("cascade", { fetchTimeoutMs: numberFrom(text) ?? 30_000 })}
+          />
+        </props.ui.SettingsRow>
+      </props.ui.SettingsSection>
+
       <props.ui.SettingsSection title={props.t("section.advanced")} footer={<span>{props.t("advanced.providers.detail")}</span>}>
         <props.ui.SettingsRow id="providers" title={props.t("advanced.providers")}>
           <span>{(config()?.providers ?? []).join(", ")}</span>
