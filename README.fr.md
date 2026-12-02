@@ -30,10 +30,15 @@ Plugin OpenCode V2 qui choisit, à chaque requête d'une session `auto`, le coup
 
 ## Installation
 
-Le code vit dans ce dépôt et est lié depuis la config OpenCode :
+### Depuis une release
+
+Télécharger `opencode-tier-router-vX.Y.Z.tar.gz` depuis les releases du dépôt, puis :
 
 ```bash
-ln -s "$PWD" ~/.config/opencode/plugins/tier-router
+mkdir -p ~/.config/opencode/plugins/tier-router
+tar -xzf opencode-tier-router-vX.Y.Z.tar.gz \
+  -C ~/.config/opencode/plugins/tier-router --strip-components=1
+(cd ~/.config/opencode/plugins/tier-router && bun install --frozen-lockfile)
 ```
 
 puis dans `~/.config/opencode/opencode.json` :
@@ -41,6 +46,15 @@ puis dans `~/.config/opencode/opencode.json` :
 ```jsonc
 { "plugins": [{ "package": "./plugins/tier-router" }] }
 ```
+
+### Développement (symlink)
+
+```bash
+bun install
+ln -s "$PWD" ~/.config/opencode/plugins/tier-router
+```
+
+Utiliser la même entrée `plugins` que ci-dessus.
 
 Sélectionner ensuite `opencode-go/auto` comme modèle. Le chargement du plugin se
 vérifie par `opencode models | grep opencode-go/auto`.
