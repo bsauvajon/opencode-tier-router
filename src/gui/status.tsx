@@ -34,6 +34,29 @@ export function StatusBlock(props: { api: Api; ui: Ui; t: (key: string) => strin
           {money(status()?.spend.monthUsd)}
         </span>
       </props.ui.SettingsRow>
+      <Show when={status()?.cascadeStats}>
+        <props.ui.SettingsRow id="state-cascade" title={props.t("state.cascade")}>
+          <div style={{ display: "flex", "flex-direction": "column", gap: "2px" }}>
+            <Show when={status()!.cascadeStats!.last} fallback={<span>—</span>}>
+              <span style={{ "font-variant-numeric": "tabular-nums" }}>
+                p={status()!.cascadeStats!.last!.gateProbability ?? "—"} ·{" "}
+                {status()!.cascadeStats!.last!.accepted
+                  ? props.t("state.cascade.accepted")
+                  : status()!.cascadeStats!.last!.escalated
+                    ? props.t("state.cascade.escalated")
+                    : props.t("state.cascade.rejected")}{" "}
+                · {status()!.cascadeStats!.last!.draftTier}→{status()!.cascadeStats!.last!.targetTier} ·{" "}
+                {status()!.cascadeStats!.last!.gateMs ?? "—"}ms
+              </span>
+            </Show>
+            <span style={{ opacity: 0.7 }}>
+              {props.t("state.cascade.rate")} :{" "}
+              {status()!.cascadeStats!.rate === null ? "—" : `${Math.round(status()!.cascadeStats!.rate! * 100)}%`}{" "}
+              ({status()!.cascadeStats!.recentCount})
+            </span>
+          </div>
+        </props.ui.SettingsRow>
+      </Show>
       <props.ui.SettingsRow id="state-days" title={props.t("state.days")}>
         <div style={{ display: "flex", gap: "4px", "align-items": "flex-end", height: "36px" }}>
           <For each={daily()}>

@@ -18,6 +18,18 @@ export interface Tier {
 export type Mode = "auto" | "shadow" | "off";
 export type FeedbackMode = "information" | "confirmation";
 
+export type CascadeMode = "off" | "shadow" | "auto";
+
+export interface CascadeConfig {
+  mode: CascadeMode;
+  /** Tier name to escalate to when the draft fails the quality gate. */
+  targetTier: string;
+  /** Jev predicate probability at or above which the draft is accepted. */
+  gateThreshold: number;
+  gateTimeoutMs: number;
+  fetchTimeoutMs: number;
+}
+
 export interface RouterConfig {
   providers: string[];
   aliasID: string;
@@ -43,6 +55,7 @@ export interface RouterConfig {
   fallbackTier: string;
   decisionsLogPath: string;
   ledgerPath: string;
+  cascade: CascadeConfig;
 }
 
 export interface Signals {

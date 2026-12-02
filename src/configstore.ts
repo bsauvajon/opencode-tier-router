@@ -35,6 +35,7 @@ export function defaultsJson(): Record<string, unknown> {
     cache: { minTokens: 20_000, minTierDelta: 1, maxPenaltyUsd: 0.05 },
     downgradeDelta: 1,
     fallbackTier: "quick",
+    cascade: { mode: "off", targetTier: "pro", gateThreshold: 0.5, gateTimeoutMs: 1_500, fetchTimeoutMs: 30_000 },
   };
 }
 
@@ -57,6 +58,7 @@ export function documentOf(config: RouterConfig): Record<string, unknown> {
     cache: { ...config.cache },
     downgradeDelta: config.downgradeDelta,
     fallbackTier: config.fallbackTier,
+    cascade: { ...config.cascade },
   };
 }
 
@@ -71,6 +73,7 @@ const CONFIG_KEYS = [
   "cache",
   "downgradeDelta",
   "fallbackTier",
+  "cascade",
 ];
 
 const hasConfigKeys = (options: unknown): boolean => {

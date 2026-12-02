@@ -30,5 +30,8 @@ export function checkTiers(
     }
   }
   if (config.tiers.length < 2) errors.push("at least 2 tiers are required");
+  if (config.cascade.mode !== "off" && !config.tiers.some((t) => t.name === config.cascade.targetTier)) {
+    errors.push(`cascade.targetTier: tier ${config.cascade.targetTier} not in tiers`);
+  }
   return errors;
 }

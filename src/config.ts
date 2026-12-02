@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { FeedbackMode, Mode, RouterConfig, TaskKind, Tier } from "./types";
+import type { CascadeMode, FeedbackMode, Mode, RouterConfig, TaskKind, Tier } from "./types";
 
 export const DEFAULT_TIERS: Tier[] = [
   { name: "quick", model: "glm-5.3-flash", variant: "low" },
@@ -74,6 +74,7 @@ export function parseConfigObject(options: unknown): RouterConfig {
   const classifier = isObject(raw.classifier) ? raw.classifier : {};
   const budget = isObject(raw.budget) ? raw.budget : {};
   const cache = isObject(raw.cache) ? raw.cache : {};
+  const cascade = isObject(raw.cascade) ? raw.cascade : {};
   const providers = Array.isArray(raw.providers)
     ? raw.providers.filter((p): p is string => typeof p === "string")
     : ["opencode-go"];
@@ -119,8 +120,29 @@ export function parseConfigObject(options: unknown): RouterConfig {
       fallbackTier: typeof raw.fallbackTier === "string" ? raw.fallbackTier : "quick",
       decisionsLogPath: join(DEFAULT_DIR, "decisions.jsonl"),
       ledgerPath: join(DEFAULT_DIR, "spend.jsonl"),
+      cascade: parseCascade(cascade),
   } as RouterConfig;
 }
+
+const parseCascade = (raw: Record<string, unknown>): RouterConfig["cascade"] => {
+  const mode = raw.mode ?? "off";
+  if (mode !== "off" && mode !== "shadow" && mode !== "auto") {
+    fail("cascade.mode", '"off", "shadow" or "auto"');
+  }
+  const gateThreshold = numberOr(raw.gateThreshold, "cascade.gateThreshold", 0.5);
+  if (gateThreshold > 1) fail("cascade.gateThreshold", "a probability between 0 and 1");
+  const gateTimeoutMs = numberOr(raw.gateTimeoutMs, "cascade.gateTimeoutMs", 1_500);
+  const fetchTimeoutMs = numberOr(raw.fetchTimeoutMs, "cascade.fetchTimeoutMs", 30_000);
+  if (gateTimeoutMs <= 0) fail("cascade.gateTimeoutMs", "a positive number");
+  if (fetchTimeoutMs <= 0) fail("cascade.fetchTimeoutMs", "a positive number");
+  return {
+    mode: mode as CascadeMode,
+    targetTier: typeof raw.targetTier === "string" && raw.targetTier.length > 0 ? raw.targetTier : "pro",
+    gateThreshold,
+    gateTimeoutMs,
+    fetchTimeoutMs,
+  };
+};
 
 /** Backwards-compatible wrapper used by tests and legacy call sites. */
 export function parseConfig(options: unknown): { config: RouterConfig; warnings: string[] } {

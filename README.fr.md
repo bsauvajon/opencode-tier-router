@@ -45,6 +45,28 @@ puis dans `~/.config/opencode/opencode.json` :
 Sélectionner ensuite `opencode-go/auto` comme modèle. Le chargement du plugin se
 vérifie par `opencode models | grep opencode-go/auto`.
 
+## Cascade qualité (expérimental)
+
+Pour les sessions `auto`, une seconde passe optionnelle juge le **draft réel**
+avec Jev et ne rejoue la requête vers un palier supérieur que si le draft échoue.
+La gate est un prédicat `sufficient` seuillé sur `probability` (0.5 par défaut),
+sans coût sur le plan Go, et ne s'applique qu'aux étapes à texte final (sans tool
+calls). Tous les chemins d'erreur sont fail-open : le draft est servi tel quel.
+Commencer par `shadow` pour mesurer sans escalader :
+
+```jsonc
+"cascade": {
+  "mode": "off",            // off | shadow | auto
+  "targetTier": "pro",      // doit exister dans tiers
+  "gateThreshold": 0.5,
+  "gateTimeoutMs": 1500,
+  "fetchTimeoutMs": 30000
+}
+```
+
+Voir `docs/faisabilite-cascade.md` et la spec sous `docs/superpowers/specs/`
+pour la précision mesurée et les limites.
+
 ## Configuration
 
 Une seule source de réglages : `~/.local/share/opencode/tier-router/config.json`.

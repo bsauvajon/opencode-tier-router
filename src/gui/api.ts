@@ -29,12 +29,30 @@ export interface DailySpend {
   usd: number;
 }
 
+export interface CascadeStats {
+  mode: string;
+  last: {
+    at?: string;
+    gateProbability?: number;
+    accepted?: boolean;
+    wouldEscalate?: boolean;
+    escalated?: boolean;
+    draftTier?: string;
+    targetTier?: string;
+    gateMs?: number;
+  } | null;
+  recentCount: number;
+  wouldEscalateCount: number;
+  rate: number | null;
+}
+
 export interface StatusPayload {
   mode: string;
   routingActive: boolean;
   lastDecision: LastDecision | null;
   spend: Spend & { daily?: DailySpend[] };
   lastDecisions: LastDecision[];
+  cascadeStats?: CascadeStats;
   fileErrors: string[];
   optionsIgnored: boolean;
 }
@@ -74,7 +92,7 @@ export function createApi(ctx: Context) {
     setDirty(true);
   };
 
-  const patchNested = (key: "classifier" | "budget" | "cache", next: Record<string, unknown>): void => {
+  const patchNested = (key: "classifier" | "budget" | "cache" | "cascade", next: Record<string, unknown>): void => {
     const current = config();
     if (!current) return;
     patch({ [key]: { ...(current[key] as object), ...next } } as Partial<RouterConfig>);

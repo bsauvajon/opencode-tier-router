@@ -37,6 +37,7 @@ const setup = async (overrides: Partial<HandlerDeps> = {}) => {
     checkTiers: () => [],
     tiersFor: () => router.tiers(),
     decisions: () => [],
+    cascadeDecisions: () => [],
     probe: async () => ({ model: "opencode-go/jev-1.14", latencyMs: 42 }),
     emit: (at) => emitted.push(at),
     ...overrides,
@@ -160,4 +161,55 @@ test("resetConfig refuse quand providers diffère du runtime", async () => {
   expect(out.ok).toBe(false);
   expect(out.errors[0]).toMatch(/restart/i);
   expect(JSON.parse(readFileSync(path, "utf8")).providers).toEqual(["opencode"]);
+});
+
+const cascadeEntry = (over: Record<string, unknown> = {}) => ({
+  at: "2026-11-29T13:24:31.703Z",
+  source: "cascade",
+  sessionID: "ses_x",
+  gateProbability: 0.9,
+  accepted: true,
+  wouldEscalate: false,
+  escalated: false,
+  draftTier: "quick",
+  targetTier: "pro",
+  gateMs: 200,
+  ...over,
+});
+
+test("status sans entrées cascade : last null, rate null, recentCount 0", async () => {
+  const { handlers } = await setup({ cascadeDecisions: () => [] });
+  const out = await handlers.status({});
+  expect(out.cascadeStats.mode).toBe("off");
+  expect(out.cascadeStats.last).toBeNull();
+  expect(out.cascadeStats.rate).toBeNull();
+  expect(out.cascadeStats.recentCount).toBe(0);
+});
+
+test("status calcule le taux d'escalade virtuel et le dernier verdict", async () => {
+  const newest = cascadeEntry({ at: "2026-11-29T14:00:00.000Z", gateProbability: 0.35, accepted: false, wouldEscalate: true });
+  const { handlers } = await setup({
+    cascadeDecisions: () => [
+      newest,
+      cascadeEntry({ at: "2026-11-29T13:50:00.000Z" }),
+      cascadeEntry({ at: "2026-11-29T13:40:00.000Z" }),
+      cascadeEntry({ at: "2026-11-29T13:30:00.000Z", source: "cascade-gate-error", accepted: true, wouldEscalate: false }),
+    ],
+  });
+  const out = await handlers.status({});
+  expect(out.cascadeStats.recentCount).toBe(4);
+  expect(out.cascadeStats.wouldEscalateCount).toBe(1);
+  expect(out.cascadeStats.rate).toBe(0.25);
+  expect(out.cascadeStats.last).toMatchObject({ gateProbability: 0.35, accepted: false, wouldEscalate: true, draftTier: "quick", targetTier: "pro", gateMs: 200 });
+});
+
+test("status ignore les entrées jev dans cascadeStats mais les garde dans lastDecisions", async () => {
+  const jev = { at: "2026-11-29T13:24:31.703Z", tier: "standard", source: "jev", model: "mimo-v2.6-pro" };
+  const { handlers } = await setup({
+    decisions: () => [jev],
+    cascadeDecisions: () => [cascadeEntry(), jev],
+  });
+  const out = await handlers.status({});
+  expect(out.cascadeStats.recentCount).toBe(1);
+  expect(out.lastDecisions).toHaveLength(1);
 });

@@ -23,6 +23,7 @@ export interface HandlerDeps {
   checkTiers: (config: RouterConfig) => string[];
   tiersFor: (config: RouterConfig) => TierInfo[];
   decisions: () => Record<string, unknown>[];
+  cascadeDecisions: () => Record<string, unknown>[];
   probe: () => Promise<{ model: string; latencyMs: number }>;
   emit: (at: number) => void;
   now?: () => number;
@@ -89,6 +90,12 @@ export function createHandlers(deps: HandlerDeps) {
       const { config, routingAllowed } = deps.store.snapshot();
       const decisions = deps.decisions();
       const tierErrors = deps.checkTiers(config);
+      const cascadeEntries = deps
+        .cascadeDecisions()
+        .filter((entry) => typeof entry.source === "string" && entry.source.startsWith("cascade"))
+        .slice(0, 30);
+      const wouldEscalateCount = cascadeEntries.filter((entry) => entry.wouldEscalate === true).length;
+      const newest = cascadeEntries[0];
       return {
         mode: config.mode,
         routingActive: routingAllowed && deps.tiersFor(config).length >= 2,
@@ -98,6 +105,24 @@ export function createHandlers(deps: HandlerDeps) {
           daily: deps.ledger.daily(7, now()),
         },
         lastDecisions: decisions,
+        cascadeStats: {
+          mode: config.cascade.mode,
+          last: newest
+            ? {
+                at: newest.at,
+                gateProbability: newest.gateProbability,
+                accepted: newest.accepted,
+                wouldEscalate: newest.wouldEscalate,
+                escalated: newest.escalated,
+                draftTier: newest.draftTier,
+                targetTier: newest.targetTier,
+                gateMs: newest.gateMs,
+              }
+            : null,
+          recentCount: cascadeEntries.length,
+          wouldEscalateCount,
+          rate: cascadeEntries.length > 0 ? wouldEscalateCount / cascadeEntries.length : null,
+        },
         fileErrors: [...deps.store.errors, ...tierErrors],
         optionsIgnored: deps.store.optionsIgnored,
       };
