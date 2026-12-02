@@ -16,12 +16,14 @@ export interface Tier {
 }
 
 export type Mode = "auto" | "shadow" | "off";
+export type FeedbackMode = "information" | "confirmation";
 
 export interface RouterConfig {
   providers: string[];
   aliasID: string;
   sourceModelID: string;
   mode: Mode;
+  feedback: FeedbackMode;
   tiers: Tier[];
   classifier: {
     model: string;
@@ -69,6 +71,54 @@ export interface TierInfo {
   context: number;
   output: number;
 }
+
+export interface AppliedTier {
+  name: string;
+  providerID: string;
+  model: string;
+  variant: string | null;
+}
+
+export interface RoutingSnapshot {
+  revision: number;
+  config: RouterConfig;
+  tiers: TierInfo[];
+  routingAllowed: boolean;
+  sourceFallback?: boolean;
+}
+
+export interface RoutingEvent {
+  sessionID: string;
+  turn: number;
+  status: "selected" | "simulated" | "rejected" | "error";
+  from?: AppliedTier;
+  to: AppliedTier;
+  reason: string;
+}
+
+export interface StoredTransition {
+  id: string;
+  from: AppliedTier;
+  to: AppliedTier;
+  phase: "pending" | "applying";
+  formID?: string;
+}
+
+interface StoredSessionBase {
+  configRevision: number;
+  turn: number;
+  forcedTier?: string;
+  lastRejected?: { turn: number; from: AppliedTier; to: AppliedTier } & (
+    | { configFingerprint: string; configRevision?: never }
+    | { configRevision: number; configFingerprint?: never }
+  );
+  rejections?: { turn: number; configFingerprint: string; entries: Array<{ from: AppliedTier; to: AppliedTier }> };
+}
+
+export type StoredSession = StoredSessionBase & (
+  | { version: 1; applied: AppliedTier; lastRoutedTurn?: number; transition?: StoredTransition }
+  | { version: 2; applied: null; lastRoutedTurn?: never; transition?: never }
+);
 
 export interface SessionState {
   index: number;

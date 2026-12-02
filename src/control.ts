@@ -2,6 +2,7 @@ import type { Router, RouterStatus } from "./router";
 import type { RouterConfig } from "./types";
 
 export function formatStatus(status: RouterStatus): string {
+  if (status.unavailable) return `tier-router: selected tier unavailable in configuration: ${status.tier.name} (${status.tier.model}${status.tier.variant ? `#${status.tier.variant}` : ""})`;
   const parts = [
     `tier: ${status.tier.name} (${status.tier.model}${status.tier.variant ? `#${status.tier.variant}` : ""})`,
     `mode: ${status.mode}`,
@@ -44,7 +45,7 @@ export function createControl(deps: ControlDeps): Control {
       description: "Show the active routing tier, mode and spend; /tier-router last shows the last decision",
       async execute({ sessionID }) {
         const status = deps.router.status(sessionID);
-        const text = status ? formatStatus(status) : "tier-router: no routed request yet in this session";
+        const text = status ? formatStatus(status) : "tier-router: no routing status available in this session";
         await deps.notify(sessionID, text);
       },
     },
@@ -65,14 +66,14 @@ export function createControl(deps: ControlDeps): Control {
       },
       async execute({ tier }, context) {
         if (tier === null) {
-          deps.router.setForced(context.sessionID, null);
+          await deps.router.setForced(context.sessionID, null);
           return { content: "tier override released" };
         }
         if (!known().includes(tier)) {
           throw new Error(`tier-router: unknown tier ${tier}; known tiers: ${known().join(", ")}`);
         }
-        deps.router.setForced(context.sessionID, tier);
-        return { content: `tier override set to ${tier} for this session` };
+        await deps.router.setForced(context.sessionID, tier);
+        return { content: `tier override requested: ${tier} for this session` };
       },
     },
   };

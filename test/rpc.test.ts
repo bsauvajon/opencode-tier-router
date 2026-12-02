@@ -6,6 +6,14 @@ import { loadConfigFile, openConfigStore, writeConfigFile } from "../src/configs
 import { createHandlers, type HandlerDeps } from "../src/rpc-handlers";
 import { createRouter } from "../src/router";
 import { fakeDeps } from "./helpers";
+import { TierRouterRpc } from "../src/rpc";
+
+test("RPC host identity declares read-only nonce contract", () => {
+  expect(Reflect.get(TierRouterRpc.methods, "hostIdentity")).toEqual({
+    input: { type: "object", additionalProperties: false },
+    output: { type: "object", properties: { instanceID: { type: "string" } }, required: ["instanceID"], additionalProperties: false },
+  });
+});
 
 const setup = async (overrides: Partial<HandlerDeps> = {}) => {
   const path = join(mkdtempSync(join(tmpdir(), "tr-rpc-")), "config.json");
@@ -27,6 +35,7 @@ const setup = async (overrides: Partial<HandlerDeps> = {}) => {
       { model: "glm-5.3-flash", variants: ["low", "high", "max"], inputPrice: 0.15, outputPrice: 0.5, cacheReadPrice: 0.03, context: 1_000_000, maxOutput: 131_072 },
     ],
     checkTiers: () => [],
+    tiersFor: () => router.tiers(),
     decisions: () => [],
     probe: async () => ({ model: "opencode-go/jev-1.14", latencyMs: 42 }),
     emit: (at) => emitted.push(at),
@@ -39,6 +48,7 @@ test("getConfig renvoie la config, les erreurs et le catalogue", async () => {
   const { handlers } = await setup();
   const out = await handlers.getConfig({});
   expect(out.config.mode).toBe("auto");
+  expect(out.config.feedback).toBe("information");
   expect(out.models[0].variants).toContain("high");
   expect(out.optionsIgnored).toBe(false);
 });
@@ -71,6 +81,20 @@ test("saveConfig valide remplace la config et émet changed", async () => {
   expect(emitted).toHaveLength(1);
 });
 
+test("saveConfig applique feedback indépendamment du mode et refuse une valeur invalide", async () => {
+  const { handlers, store, path } = await setup();
+  const doc = JSON.parse(JSON.stringify(store.current()));
+  const saved = await handlers.saveConfig({ config: { ...doc, mode: "shadow", feedback: "confirmation" } });
+  expect(saved.ok).toBe(true);
+  expect((await handlers.getConfig({})).config).toMatchObject({ mode: "shadow", feedback: "confirmation" });
+  expect((await loadConfigFile(path, {})).config.feedback).toBe("confirmation");
+  const before = readFileSync(path, "utf8");
+  const bad = await handlers.saveConfig({ config: { ...doc, feedback: "invalid" } });
+  expect(bad.ok).toBe(false);
+  expect(readFileSync(path, "utf8")).toBe(before);
+  expect(store.current().feedback).toBe("confirmation");
+});
+
 test("status expose la dernière décision et la dépense", async () => {
   const { handlers } = await setup({
     decisions: () => [{ at: "2026-11-29T13:24:31.703Z", tier: "standard", source: "jev", model: "mimo-v2.6-pro" }],
@@ -83,10 +107,19 @@ test("status expose la dernière décision et la dépense", async () => {
 });
 
 test("status signale un routage inactif", async () => {
-  const { handlers } = await setup({ checkTiers: () => ["no priced tier"] });
+  const { handlers } = await setup({ checkTiers: () => ["no priced tier"], tiersFor: () => [] });
   const out = await handlers.status({});
   expect(out.routingActive).toBe(false);
   expect(out.fileErrors).toContain("no priced tier");
+});
+
+test("status conserve le routage actif avec une erreur catalogue si deux paliers restent utilisables", async () => {
+  const tiers = fakeDeps({ jev: null }).tiers();
+  expect(tiers.length).toBeGreaterThanOrEqual(2);
+  const { handlers } = await setup({ checkTiers: () => ["unknown variant"], tiersFor: () => tiers });
+  const out = await handlers.status({});
+  expect(out.routingActive).toBe(true);
+  expect(out.fileErrors).toContain("unknown variant");
 });
 
 test("probeClassifier rapporte une erreur sans lever", async () => {
@@ -108,11 +141,14 @@ test("probeClassifier rapporte la latence quand Jev répond", async () => {
 
 test("resetConfig réécrit les défauts et applique", async () => {
   const { handlers, store, path } = await setup();
-  await handlers.saveConfig({ config: { ...JSON.parse(JSON.stringify(store.current())), mode: "off" } });
+  await handlers.saveConfig({ config: { ...JSON.parse(JSON.stringify(store.current())), mode: "off", feedback: "confirmation" } });
   expect(store.current().mode).toBe("off");
+  expect(store.current().feedback).toBe("confirmation");
   const out = await handlers.resetConfig({});
   expect(out.ok).toBe(true);
   expect(store.current().mode).toBe("auto");
+  expect(store.current().feedback).toBe("information");
+  expect(JSON.parse(readFileSync(path, "utf8")).feedback).toBe("information");
   expect(JSON.parse(readFileSync(path, "utf8")).version).toBe(1);
 });
 

@@ -1,4 +1,4 @@
-import { onCleanup, onMount, Show } from "solid-js";
+import { createEffect, onCleanup, onMount, Show } from "solid-js";
 import { Plugin, SettingsPage } from "@opencode/plugin/gui";
 import { TierRouterRpc } from "./rpc";
 import { createApi } from "./gui/api";
@@ -6,6 +6,7 @@ import { Advanced } from "./gui/advanced";
 import { ModeBudget } from "./gui/budget";
 import { StatusBlock } from "./gui/status";
 import { TiersEditor, tierProblems } from "./gui/tiers";
+import type { AppliedTier, RoutingEvent } from "./types";
 
 const en = {
   title: "Tier Router",
@@ -29,6 +30,9 @@ const en = {
   "mode.auto": "auto",
   "mode.shadow": "shadow",
   "mode.off": "off",
+  "feedback.title": "Routing feedback",
+  "feedback.information": "Information",
+  "feedback.confirmation": "Confirmation",
   "section.budget": "Budget",
   "budget.detail": "Machine-wide caps. Leave a field empty for no cap.",
   "budget.day": "Daily cap (USD)",
@@ -94,6 +98,9 @@ const fr: typeof en = {
   "section.mode": "Mode",
   "mode.title": "Mode de routage",
   "mode.detail": "auto applique, shadow journalise seulement, off désactive",
+  "feedback.title": "Retour de routage",
+  "feedback.information": "Information",
+  "feedback.confirmation": "Confirmation",
   "section.budget": "Budget",
   "budget.detail": "Plafonds machine. Laisser vide = pas de plafond.",
   "budget.day": "Plafond jour (USD)",
@@ -153,6 +160,47 @@ export default Plugin.define({
     const problems = () =>
       api.config() ? tierProblems(api.config()!.tiers, variantsOf, t) : [];
 
+    if (ctx.app.platform === "desktop") {
+      const seen = new Set<string>();
+      const selected = new Map<string, string>();
+      const simulated = new Map<string, string>();
+      createEffect(() => {
+        const server = ctx.servers.list().map((id) => ctx.servers.get(id)).find((item) => item?.builtin);
+        if (!server?.connected) return;
+        const client = ctx.client;
+        let current = true;
+        const stop = client.rpc(TierRouterRpc).events.on("routing", (event) => {
+          if (!current || ctx.client !== client || !server.connected) return;
+          const session = ctx.sessions.current();
+          const data = event.data as unknown as RoutingEvent;
+          if (!session || !session.server.builtin || session.id !== data.sessionID || event.location.directory !== session.location?.directory || seen.has(event.id)) return;
+          seen.add(event.id);
+          const identity = (tier: AppliedTier) => JSON.stringify([tier.name, tier.providerID, tier.model, tier.variant]);
+          const describe = (tier: AppliedTier) => `${tier.name} (${tier.model}, variante ${tier.variant ?? "aucune"})`;
+          if (!data.to || !["selected", "simulated", "rejected", "error"].includes(data.status)) return;
+          const to = identity(data.to);
+          if ((data.status === "selected" || data.status === "simulated") && data.from && identity(data.from) === to) return;
+          if (data.status === "selected") {
+            if (!data.from && selected.get(data.sessionID) === to) return;
+            selected.set(data.sessionID, to);
+            simulated.delete(data.sessionID);
+          }
+          if (data.status === "simulated") {
+            const change = JSON.stringify([data.from ? identity(data.from) : null, to]);
+            if (simulated.get(data.sessionID) === change) return;
+            simulated.set(data.sessionID, change);
+          }
+          const transition = `${data.from ? `${describe(data.from)} → ` : ""}${describe(data.to)}`;
+          const title = data.status === "error" && data.reason === "selection_ambiguous" ? "Tier Router : état de sélection ambigu après une erreur ; le modèle final est inconnu."
+            : data.status === "selected" ? `Tier Router a sélectionné ${transition} : ${data.reason}`
+            : data.status === "simulated" ? `Simulation : Tier Router aurait sélectionné ${transition} : ${data.reason}`
+            : `Tier Router a conservé ${data.from ? describe(data.from) : "le palier courant"} ; ${data.status === "rejected" ? "changement refusé" : "erreur"} vers ${describe(data.to)} : ${data.reason}`;
+          ctx.toast.show({ title, variant: data.status === "error" ? "error" : "default" });
+        });
+        onCleanup(() => { current = false; stop(); });
+      });
+    }
+
     onMount(() => {
       void api.refresh().catch(() => undefined);
       let unsubscribe: (() => void) | undefined;
@@ -182,6 +230,7 @@ export default Plugin.define({
         return [
           { id: "tier-router", title: t("title"), description: t("description") },
           { id: "mode", title: t("mode.title") },
+          { id: "feedback", title: t("feedback.title") },
           { id: "budget-day", title: t("budget.day") },
           { id: "tier-0", title: t("section.tiers") },
           { id: "classifier-model", title: t("classifier.model") },

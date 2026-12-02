@@ -17,7 +17,12 @@
   },
   "exports": {
     ".": "./index.ts",
+    "./tui": "./src/tui.ts",
     "./gui-experimental": "./dist/gui-experimental.cjs",
     "./rpc": "./src/rpc.ts"
+  },
+  "dependencies": {
+    "@opencode/client": "2.4.2",
+    "effect": "4.1.0"
   }
 }

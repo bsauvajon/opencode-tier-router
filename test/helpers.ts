@@ -3,6 +3,8 @@ import type { SpendLedger } from "../src/spend";
 import { toTierInfos } from "../src/policy";
 import type { JevDecision } from "../src/jev";
 import type { RouterDeps } from "../src/router";
+import { createSessionStateStore } from "../src/session-state";
+import type { RouterConfig, TierInfo } from "../src/types";
 
 const entry = (input: number, output: number) => ({
   input,
@@ -39,7 +41,7 @@ export interface FakeDepsOptions {
   cached?: number;
 }
 
-export function fakeDeps(options: FakeDepsOptions): RouterDeps & { calls: number } {
+export function fakeDeps(options: FakeDepsOptions): RouterDeps & { calls: number; config(): RouterConfig; tiers(): TierInfo[] } {
   const parsed = parseConfig({ mode: options.mode ?? "auto" }).config;
   const models = new Map(
     Object.entries(PRICES).map(([id, price]) => [id, { price, ...LIMITS[id] }]),
@@ -49,10 +51,16 @@ export function fakeDeps(options: FakeDepsOptions): RouterDeps & { calls: number
     snapshot: () => options.spend ?? { todayUsd: 0, monthUsd: 0 },
     daily: () => [],
   };
+  const records = new Map<string, unknown>();
   const deps = {
     calls: 0,
     config: () => parsed,
     tiers: () => { const infos = toTierInfos(parsed.tiers, models); return infos; },
+    snapshot() { return { config: this.config(), tiers: this.tiers(), revision: 0, routingAllowed: true }; },
+    stateStore: createSessionStateStore({ get: async (key) => records.get(key), set: async (key, value) => { records.set(key, structuredClone(value)); } }),
+    confirm: async () => ({ kind: "rejected" as const }),
+    cancelForm: async () => {},
+    emit: () => {},
     ledger,
     askJev: async () => {
       deps.calls += 1;

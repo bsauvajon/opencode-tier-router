@@ -44,7 +44,7 @@ export interface JevDeps {
     model: { providerID: string; id: string };
     input: DecisionPart[];
     questions: DecisionQuestion[];
-  }) => Promise<DecisionResult>;
+  }, signal: AbortSignal) => Promise<DecisionResult>;
   config: RouterConfig;
   onError?: (message: string) => void;
 }
@@ -153,21 +153,35 @@ export const parseModel = (ref: string): { providerID: string; id: string } => {
 };
 
 /** Asks Jev, with a hard time budget and one model fallback. Never throws. */
-export async function askJev(deps: JevDeps, input: JevInput): Promise<JevDecision | null> {
+export async function askJev(deps: JevDeps, input: JevInput, signal: AbortSignal = new AbortController().signal): Promise<JevDecision | null> {
   const questions = buildQuestions(deps.config.tiers);
   const parts = buildInput(input);
   const models = [parseModel(deps.config.classifier.model)];
   if (deps.config.classifier.model !== FALLBACK_MODEL) models.push(parseModel(FALLBACK_MODEL));
 
   for (const model of models) {
-    const attempt = deps.decisions({ model, input: parts, questions }).then(
+    if (signal.aborted) return null;
+    const attempt = Promise.resolve().then(() => {
+      signal.throwIfAborted();
+      return deps.decisions({ model, input: parts, questions }, signal);
+    }).then(
       (result) => ({ ok: true as const, result }),
       (error: unknown) => ({ ok: false as const, error }),
     );
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let abort: (() => void) | undefined;
     const timeout = new Promise<{ ok: false; error: Error }>((resolve) => {
-      setTimeout(() => resolve({ ok: false, error: new Error("timeout") }), deps.config.classifier.timeoutMs);
+      abort = () => resolve({ ok: false, error: new Error("aborted") });
+      signal.addEventListener("abort", abort, { once: true });
+      timer = setTimeout(() => resolve({ ok: false, error: new Error("timeout") }), deps.config.classifier.timeoutMs);
     });
-    const outcome = await Promise.race([attempt, timeout]);
+    let outcome: Awaited<typeof attempt>;
+    try { outcome = await Promise.race([attempt, timeout]); }
+    finally {
+      if (timer !== undefined) clearTimeout(timer);
+      if (abort) signal.removeEventListener("abort", abort);
+    }
+    if (signal.aborted) return null;
     if (outcome.ok) {
       const decision = interpret(outcome.result, deps.config.tiers);
       if (decision) return decision;

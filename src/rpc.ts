@@ -1,10 +1,25 @@
 import { Rpc } from "@opencode/plugin/rpc";
 
 const empty = { type: "object", additionalProperties: false } as const;
+const appliedTier = {
+  type: "object",
+  properties: { name: { type: "string" }, providerID: { type: "string" }, model: { type: "string" }, variant: { type: ["string", "null"] } },
+  required: ["name", "providerID", "model", "variant"],
+  additionalProperties: false,
+} as const;
 
 export const TierRouterRpc = Rpc.define({
   id: "tier-router",
   methods: {
+    hostIdentity: {
+      input: empty,
+      output: {
+        type: "object",
+        properties: { instanceID: { type: "string" } },
+        required: ["instanceID"],
+        additionalProperties: false,
+      },
+    },
     getConfig: {
       input: empty,
       output: {
@@ -81,6 +96,18 @@ export const TierRouterRpc = Rpc.define({
     },
   },
   events: {
+    routing: {
+      schema: {
+        type: "object",
+        properties: {
+          sessionID: { type: "string" }, turn: { type: "number" },
+          status: { type: "string", enum: ["selected", "simulated", "rejected", "error"] },
+          from: appliedTier, to: appliedTier, reason: { type: "string" },
+        },
+        required: ["sessionID", "turn", "status", "to", "reason"],
+        additionalProperties: false,
+      },
+    },
     changed: {
       schema: {
         type: "object",
