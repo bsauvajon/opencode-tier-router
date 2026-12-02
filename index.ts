@@ -221,6 +221,7 @@ export default Plugin.define({
       tiersFor: (config) => tiersFor(config).tiers,
       decisions: () =>
         readDecisions(store.current().decisionsLogPath, 60).filter((entry) => typeof entry.tier === "string").slice(0, 30),
+      cascadeDecisions: () => readDecisions(store.current().decisionsLogPath, 30),
       probe: async () => {
         const started = Date.now();
         const model = parseModel(store.current().classifier.model);

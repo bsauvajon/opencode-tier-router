@@ -161,7 +161,7 @@ if (!process.env.TIER_ROUTER_INTEGRATION_CHILD) {
         errors: ["invalid config"], optionsIgnored: false, replace: () => {}, refresh: () => {} },
       router: { tiers: () => config.tiers.map((tier, index) => ({ index, tier })) } as never,
       ledger: { snapshot: () => ({}), daily: () => [] } as never,
-      models: [], checkTiers: () => [], tiersFor: () => config.tiers.map((tier, index) => ({ index, tier, price: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, context: 1, output: 1 })), decisions: () => [], probe: async () => ({ model: "", latencyMs: 0 }), emit: () => {},
+      models: [], checkTiers: () => [], tiersFor: () => config.tiers.map((tier, index) => ({ index, tier, price: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, context: 1, output: 1 })), decisions: () => [], cascadeDecisions: () => [], probe: async () => ({ model: "", latencyMs: 0 }), emit: () => {},
     });
     expect((await handlers.status({})).routingActive).toBe(false);
   });
