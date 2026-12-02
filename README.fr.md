@@ -35,11 +35,21 @@ Plugin OpenCode V2 qui choisit, à chaque requête d'une session `auto`, le coup
 Télécharger `opencode-tier-router-vX.Y.Z.tar.gz` depuis les releases du dépôt, puis :
 
 ```bash
-mkdir -p ~/.config/opencode/plugins/tier-router
-tar -xzf opencode-tier-router-vX.Y.Z.tar.gz \
-  -C ~/.config/opencode/plugins/tier-router --strip-components=1
-(cd ~/.config/opencode/plugins/tier-router && bun install --frozen-lockfile)
+(
+  target=~/.config/opencode/plugins/tier-router
+  if [ -L "$target" ]; then
+    echo "$target is a development symlink; remove only the symlink, then re-run" >&2
+    exit 1
+  fi
+  mkdir -p "$target" &&
+  tar -xzf opencode-tier-router-vX.Y.Z.tar.gz -C "$target" --strip-components=1 &&
+  cd "$target" && bun install --frozen-lockfile
+)
 ```
+
+Si l'installation actuelle est le symlink de développement, le supprimer
+d'abord avec `rm ~/.config/opencode/plugins/tier-router` ; cela ne supprime
+que le lien, pas le dépôt pointé.
 
 puis dans `~/.config/opencode/opencode.json` :
 
