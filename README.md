@@ -22,6 +22,9 @@ every request in an `auto` session, on Jev's advice.
 - No cross-provider routing: OpenCode rejects a model outside the request's
   provider.
 - No per-tool or per-subagent routing.
+- No override of OpenCode's own title/compaction model: the router only rewrites
+  requests already on `auto`. Pick the hidden title agent's model with
+  `agents.title.model` in `opencode.json`.
 - No real-time quota handling: the budget is an estimate derived from the token
   usage OpenCode reports (`session.step.started` / `session.step.ended`), not an
   API lookup.
@@ -89,6 +92,22 @@ Use the same `plugins` entry as above.
 
 Select `opencode-go/auto` as the model afterwards. Check that the plugin loaded
 with `opencode models | grep opencode-go/auto`.
+
+### `Model auto isn't included in OpenCode Go`
+
+`auto` is a plugin-local alias, not a model in the Go plan: OpenCode Go cannot
+serve it. This 400 means a request reached the gateway before the
+`experimental.model.resolve` hook rewrote it. `opencode models` listing the alias
+only proves the model transform ran, not that routing is active. Check that:
+
+- the plugin loaded and its configuration is valid (`mode` is `auto` or `shadow`,
+  not `off`);
+- the session's saved tier identity still exists in `tiers` (a removed model is
+  refused rather than silently substituted);
+- the session is not blocked by an ambiguous `applying` transition.
+
+The decision log and `/tier-router` report the last state; reload or restart
+OpenCode after fixing the configuration.
 
 ## Configuration
 
@@ -305,7 +324,7 @@ As a result the budget remains an **estimate**, not an invoice.
 - One Jev call per step (up to 4 per turn). No per-turn cache yet.
 - The spend ledger is append-only and never pruned.
 - Interactive acceptance on OpenCode 2.4.2 has not been performed for Desktop,
-  terminal, web or standalone. The locally available OpenCode 2.4.3 is not a
+  terminal, web or standalone. The locally available OpenCode 2.4.5 is not a
   substitute for that validation.
 
 ## Development
