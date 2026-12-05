@@ -168,6 +168,14 @@ export function createRouter(deps: RouterDeps): Router {
 
     async onModelResolve(event, context) {
       const sessionID = event.sessionID;
+      // A resolve that this router will not rewrite (title/compaction utility
+      // models, another provider, or routing disabled) must not cancel an
+      // in-flight routing for the same session. OpenCode issues such resolves
+      // concurrently with the primary one, and aborting it would leave the
+      // request on the unservable `auto` alias.
+      let probe: RoutingSnapshot;
+      try { probe = deps.snapshot(); } catch { return; }
+      if (event.model.id !== probe.config.aliasID || probe.config.mode === "off" || !probe.routingAllowed || !probe.config.providers.includes(event.model.providerID)) return;
       invalidate(sessionID);
       const controller = new AbortController();
       active.set(sessionID, controller);

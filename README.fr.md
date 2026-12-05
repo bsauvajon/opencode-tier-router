@@ -22,6 +22,9 @@ Plugin OpenCode V2 qui choisit, à chaque requête d'une session `auto`, le coup
 - Pas de routage vers un autre provider : OpenCode refuse un modèle hors du
   provider de la requête.
 - Pas de routage par outil ni par sous-agent.
+- Pas de remplacement du modèle de titre/compaction choisi par OpenCode : le
+  routeur ne réécrit que les requêtes déjà sur `auto`. Choisir le modèle de
+  l'agent caché `title` via `agents.title.model` dans `opencode.json`.
 - Pas de gestion de quota temps réel : le budget est une estimation dérivée des
   tokens rapportés par OpenCode (`session.step.started` / `session.step.ended`),
   pas d'un appel API.
@@ -68,6 +71,23 @@ Utiliser la même entrée `plugins` que ci-dessus.
 
 Sélectionner ensuite `opencode-go/auto` comme modèle. Le chargement du plugin se
 vérifie par `opencode models | grep opencode-go/auto`.
+
+### « Model auto isn't included in OpenCode Go »
+
+`auto` est un alias local au plugin, pas un modèle du plan Go : OpenCode Go ne
+peut pas le servir. Ce 400 signifie qu'une requête a atteint la passerelle avant
+que le hook `experimental.model.resolve` ne l'ait réécrite. La présence de
+l'alias dans `opencode models` prouve seulement que la transform de modèles a
+tourné, pas que le routage est actif. Vérifier que :
+
+- le plugin est chargé et sa configuration valide (`mode` vaut `auto` ou `shadow`,
+  pas `off`) ;
+- l'identité de palier enregistrée pour la session existe encore dans `tiers` (un
+  modèle retiré est refusé, pas remplacé silencieusement) ;
+- la session n'est pas bloquée par une transition `applying` ambiguë.
+
+Le journal de décisions et `/tier-router` indiquent le dernier état ; recharger ou
+redémarrer OpenCode après correction de la configuration.
 
 ## Cascade qualité (expérimental)
 
@@ -310,7 +330,7 @@ Conséquence : le budget reste une **estimation**, pas une facture.
 - Un appel Jev par étape (jusqu'à 4 par tour). Pas encore de cache par tour.
 - Le journal de dépense est append-only : il n'est jamais purgé.
 - La réception interactive sur OpenCode 2.4.2 n'a pas été effectuée pour Desktop,
-  terminal, web ou standalone. L'OpenCode 2.4.3 disponible localement ne remplace
+  terminal, web ou standalone. L'OpenCode 2.4.5 disponible localement ne remplace
   pas cette validation.
 
 ## Développement

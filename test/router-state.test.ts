@@ -273,6 +273,30 @@ test("prompt invalidates an in-flight session read using a real signal", async (
   expect((await h.stateStore.load("invalidate"))?.turn).toBe(1);
 });
 
+test("a resolve for another model does not cancel routing in flight", async () => {
+  const h = fixture();
+  let release!: () => void;
+  let started!: () => void;
+  let received: AbortSignal | undefined;
+  const ready = new Promise<void>((resolve) => { started = resolve; });
+  h.deps.readTurns = async (_id, signal) => {
+    received = signal;
+    started();
+    await new Promise<void>((resolve) => { release = resolve; });
+    return [{ role: "user", text: "implémente ce changement maintenant" }];
+  };
+  const router = createRouter(h.deps);
+  const primary = event("race");
+  const resolving = router.onModelResolve(primary);
+  await ready;
+  const title = router.onModelResolve({ sessionID: "race", kind: "title", model: { providerID: "opencode-go", id: "gpt-6-luna", variant: "none" } });
+  expect(received?.aborted).toBe(false);
+  release();
+  await Promise.all([resolving, title]);
+  expect(primary.model.id).not.toBe("auto");
+  expect((await h.stateStore.load("race"))?.version).toBe(1);
+});
+
 test("failed pending recovery checkpoint leaves transition and blocks resolve", async () => {
   const h = fixture();
   const initial: StoredSession = { ...stored(), transition: { id: "t", from: quick, to: pro, phase: "pending", formID: "frm_old" } };
