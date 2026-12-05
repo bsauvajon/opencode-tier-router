@@ -1,3 +1,4 @@
+import { brotliDecompressSync, gunzipSync, inflateSync, zstdDecompressSync } from "node:zlib";
 import type { DecisionPart, DecisionResult } from "./jev";
 import { parseModel } from "./jev";
 import { estimateStepCost, type StepTokens } from "./policy";
@@ -177,6 +178,28 @@ export async function askGate(
   }
 }
 
+/**
+ * The host may compress request bodies (`content-encoding: gzip|zstd|…`) and
+ * `Request.text()` does not decode them, so the bytes must be decompressed
+ * before the JSON body can be rewritten.
+ */
+export function decodeRequestBody(bytes: Uint8Array, encoding: string | null): string {
+  const raw = Buffer.from(bytes);
+  switch ((encoding ?? "").trim().toLowerCase()) {
+    case "gzip":
+    case "x-gzip":
+      return gunzipSync(raw).toString("utf8");
+    case "deflate":
+      return inflateSync(raw).toString("utf8");
+    case "br":
+      return brotliDecompressSync(raw).toString("utf8");
+    case "zstd":
+      return zstdDecompressSync(raw).toString("utf8");
+    default:
+      return raw.toString("utf8");
+  }
+}
+
 /** Swap model + variant into the escalated request, dropping the stale length header. */
 export function rewriteRequest(rawBody: string, target: Tier): string {
   const body: Record<string, unknown> = JSON.parse(rawBody) as Record<string, unknown>;
@@ -210,6 +233,9 @@ export function createCascade(deps: CascadeDeps): Cascade {
   const render = (event: CascadeHttpEvent, strong: Response, body: string): void => {
     const headers = new Headers(strong.headers);
     headers.delete("content-length");
+    // `fetch` already decoded the body; announcing the original encoding would
+    // make the host try to decode it a second time.
+    headers.delete("content-encoding");
     event.response = new Response(body, {
       status: strong.status,
       statusText: strong.statusText,
@@ -305,7 +331,9 @@ export function createCascade(deps: CascadeDeps): Cascade {
     try {
       const headers = new Headers(event.request.headers);
       headers.delete("content-length");
-      const rawBody = await event.request.clone().text();
+      const encoding = headers.get("content-encoding");
+      const rawBody = decodeRequestBody(new Uint8Array(await event.request.clone().arrayBuffer()), encoding);
+      headers.delete("content-encoding");
       const body = rewriteRequest(rawBody, target.tier);
       const controller = new AbortController();
       let timer: ReturnType<typeof setTimeout> | undefined;
