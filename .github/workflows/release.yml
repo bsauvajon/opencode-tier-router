@@ -1,0 +1,45 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.x
+      - run: bun install --frozen-lockfile
+      - run: bunx tsc --noEmit
+      - run: bun test
+      - name: Check tag matches package version
+        run: |
+          expected="v$(node -p "require('./package.json').version")"
+          if [ "$expected" != "$GITHUB_REF_NAME" ]; then
+            echo "tag $GITHUB_REF_NAME does not match package.json version $expected" >&2
+            exit 1
+          fi
+      - run: bun run build
+      - run: git diff --exit-code -- dist/
+      - name: Archive
+        run: |
+          git archive --format=tar.gz --prefix=opencode-tier-router/ \
+            -o "opencode-tier-router-$GITHUB_REF_NAME.tar.gz" "$GITHUB_REF_NAME"
+      - name: Verify archive
+        run: |
+          for entry in package.json index.ts src/tui.ts src/rpc.ts dist/gui-experimental.cjs bun.lock; do
+            tar -tzf "opencode-tier-router-$GITHUB_REF_NAME.tar.gz" \
+              | grep -qx "opencode-tier-router/$entry" \
+              || { echo "missing $entry in archive" >&2; exit 1; }
+          done
+      - run: gh release create "$GITHUB_REF_NAME" "opencode-tier-router-$GITHUB_REF_NAME.tar.gz" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -51,17 +51,41 @@ See `docs/faisabilite-cascade.md` and the design spec under
 
 ## Installation
 
-The code lives in this repository and is linked from the OpenCode config:
+### From a release
+
+Download `opencode-tier-router-vX.Y.Z.tar.gz` from the repository releases, then:
 
 ```bash
-ln -s "$PWD" ~/.config/opencode/plugins/tier-router
+(
+  target=~/.config/opencode/plugins/tier-router
+  if [ -L "$target" ]; then
+    echo "$target is a development symlink; remove only the symlink, then re-run" >&2
+    exit 1
+  fi
+  mkdir -p "$target" &&
+  tar -xzf opencode-tier-router-vX.Y.Z.tar.gz -C "$target" --strip-components=1 &&
+  cd "$target" && bun install --frozen-lockfile
+)
 ```
+
+If you previously used the development symlink, remove it first with
+`rm ~/.config/opencode/plugins/tier-router`; this deletes only the link, not
+the checkout it points to.
 
 then in `~/.config/opencode/opencode.json`:
 
 ```jsonc
 { "plugins": [{ "package": "./plugins/tier-router" }] }
 ```
+
+### Development (symlink)
+
+```bash
+bun install
+ln -s "$PWD" ~/.config/opencode/plugins/tier-router
+```
+
+Use the same `plugins` entry as above.
 
 Select `opencode-go/auto` as the model afterwards. Check that the plugin loaded
 with `opencode models | grep opencode-go/auto`.

@@ -30,17 +30,41 @@ Plugin OpenCode V2 qui choisit, à chaque requête d'une session `auto`, le coup
 
 ## Installation
 
-Le code vit dans ce dépôt et est lié depuis la config OpenCode :
+### Depuis une release
+
+Télécharger `opencode-tier-router-vX.Y.Z.tar.gz` depuis les releases du dépôt, puis :
 
 ```bash
-ln -s "$PWD" ~/.config/opencode/plugins/tier-router
+(
+  target=~/.config/opencode/plugins/tier-router
+  if [ -L "$target" ]; then
+    echo "$target is a development symlink; remove only the symlink, then re-run" >&2
+    exit 1
+  fi
+  mkdir -p "$target" &&
+  tar -xzf opencode-tier-router-vX.Y.Z.tar.gz -C "$target" --strip-components=1 &&
+  cd "$target" && bun install --frozen-lockfile
+)
 ```
+
+Si l'installation actuelle est le symlink de développement, le supprimer
+d'abord avec `rm ~/.config/opencode/plugins/tier-router` ; cela ne supprime
+que le lien, pas le dépôt pointé.
 
 puis dans `~/.config/opencode/opencode.json` :
 
 ```jsonc
 { "plugins": [{ "package": "./plugins/tier-router" }] }
 ```
+
+### Développement (symlink)
+
+```bash
+bun install
+ln -s "$PWD" ~/.config/opencode/plugins/tier-router
+```
+
+Utiliser la même entrée `plugins` que ci-dessus.
 
 Sélectionner ensuite `opencode-go/auto` comme modèle. Le chargement du plugin se
 vérifie par `opencode models | grep opencode-go/auto`.
