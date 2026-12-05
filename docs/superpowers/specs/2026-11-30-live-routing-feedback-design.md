@@ -1,163 +1,160 @@
-# Design — Retour utilisateur sur le routage
+# Design — User feedback on routing
 
-Date : 2026-11-30
+Date: 2026-11-30
 
-Statut : approuvée le 2026-11-30 ; amendée le 2026-12-01 selon décision utilisateur
+Status: approved on 2026-11-30; amended on 2026-12-01 per user decision
 
-## Objectif
+## Goal
 
-Rendre visibles le modèle et le palier choisis, ainsi que leurs changements,
-dans OpenCode Desktop et terminal. Permettre en option de confirmer les
-changements, sans modifier OpenCode ni ajouter de panneau. Le web autonome ne
-reçoit pas de notification informative du routeur.
-Le routeur continue de sélectionner un modèle et une variante dans le même
-fournisseur ; il ne relance pas automatiquement une réponse jugée insuffisante.
+Make the chosen model and tier visible, as well as their changes, in OpenCode
+Desktop and terminal. Allow optionally confirming changes, without modifying
+OpenCode or adding a panel. Standalone web does not receive informational
+notification from the router. The router continues to select a model and a
+variant within the same provider; it does not automatically retry a response
+judged insufficient.
 
-## Réglage et comportement
+## Setting and behavior
 
-- Nouveau réglage global `feedback` dans le fichier de configuration existant :
-  `"information"` par défaut, ou `"confirmation"`. Un ancien fichier sans cette
-  clé conserve le mode information. Exposer le réglage dans les paramètres Desktop
-  existants ; le fichier reste utilisable depuis web et terminal.
-- Ce réglage est distinct de `mode` (`auto`, `shadow`, `off`). En `shadow`,
-  signaler une éventuelle simulation comme telle, sans confirmation d'un
-  changement non appliqué ; en `off`, pas de nouveau routage ni de confirmation.
-- L'information porte sur le premier choix et les changements, pas chaque étape
-  inchangée. Elle nomme palier, modèle et variante ; pour un changement, elle
-  précise l'ancien et le nouveau palier et la raison disponible, notamment
-  budget, capacité, forçage ou repli heuristique. Ne pas inventer de coût précis.
-- En information, conserver la politique de routage actuelle, y compris les
-  tâches automatiques utilisant le palier le moins cher.
-- En confirmation, tout changement proposé de palier, de modèle ou de variante
-  demande confirmation avant application, y compris un changement forcé par
-  `tier_router` ou proposé à cause du budget ou de la capacité. Le palier
-  initial de repli constitue la base tant qu'aucun autre n'a été appliqué : si
-  le premier choix en diffère, il est soumis à confirmation.
-- Le forçage ne change pas immédiatement le modèle : la confirmation intervient
-  lors de son application effective. La réponse de l'outil distingue une demande
-  enregistrée d'un changement déjà appliqué.
-- En confirmation seulement, `compaction`, `title` et `generate` utilisent le
-  palier courant, sans le modifier et sans demande supplémentaire. Cela peut
-  coûter plus cher que la politique actuelle.
+- New global setting `feedback` in the existing configuration file:
+  `"information"` by default, or `"confirmation"`. An old file without this key
+  keeps information mode. Expose the setting in the existing Desktop settings;
+  the file remains usable from web and terminal.
+- This setting is distinct from `mode` (`auto`, `shadow`, `off`). In `shadow`,
+  flag a possible simulation as such, without confirmation of a change not
+  applied; in `off`, no new routing or confirmation.
+- The information covers the first choice and changes, not each unchanged step.
+  It names tier, model and variant; for a change, it specifies the old and new
+  tier and the available reason, notably budget, capacity, forcing or heuristic
+  fallback. Do not invent a precise cost.
+- In information, keep the current routing policy, including automatic tasks
+  using the cheapest tier.
+- In confirmation, any proposed change of tier, model or variant requires
+  confirmation before application, including a change forced by `tier_router`
+  or proposed because of budget or capacity. The initial fallback tier
+  constitutes the base as long as no other has been applied: if the first choice
+  differs from it, it is subject to confirmation.
+- Forcing does not immediately change the model: the confirmation occurs at its
+  effective application. The tool response distinguishes a recorded request
+  from a change already applied.
+- In confirmation only, `compaction`, `title` and `generate` use the current
+  tier, without modifying it and without an additional request. This may cost
+  more than the current policy.
 
-## Affichage
+## Display
 
-Desktop et terminal reçoivent des toasts propres à la session au premier choix
-et aux changements. La GUI Desktop et l'extension TUI sont deux points d'entrée
-distincts, consommant des événements RPC du plugin serveur. Pas de nouveau
-panneau ni d'appel au modèle pour produire ces informations.
+Desktop and terminal receive toasts specific to the session at the first choice
+and at changes. The Desktop GUI and the TUI extension are two distinct entry
+points, consuming RPC events from the server plugin. No new panel and no call to
+the model to produce this information.
 
-Le web autonome ne charge pas les extensions GUI ; en mode information, il ne
-reçoit donc ni toast ni résumé conversationnel. En mode confirmation, le
-formulaire natif de changement reste affiché par les clients OpenCode qui
-prennent en charge les formulaires, y compris le web ; cela ne constitue pas un
-flux d'information sur les décisions qui ne changent pas le palier.
+Standalone web does not load GUI extensions; in information mode, it therefore
+receives neither toast nor conversational summary. In confirmation mode, the
+native change form remains displayed by the OpenCode clients that support forms,
+including web; this does not constitute an information stream about decisions
+that do not change the tier.
 
-Décision de sécurité : ne pas injecter de résumé dans la conversation. Une
-analyse statique du chemin OpenCode 2.4.2 indique qu'un `session.prompt` avec
-`delivery: "steer"` peut être admis dans l'inbox après `session.wait`, puis
-entraîner une étape modèle lorsque la réponse en cours se termine. La
-reproduction runtime n'a pas été exécutée ; la possibilité de livraison sûre
-n'est donc pas établie. Tout autre mécanisme de notification web est hors de
-cette conception et nécessitera une nouvelle étude approuvée.
+Security decision: do not inject a summary into the conversation. A static
+analysis of the OpenCode 2.4.2 path indicates that a `session.prompt` with
+`delivery: "steer"` can be admitted into the inbox after `session.wait`, then
+lead to a model step when the current response ends. The runtime reproduction
+was not executed; the possibility of safe delivery is therefore not established.
+Any other web notification mechanism is outside this design and will require a
+new approved study.
 
 ## Confirmation
 
-Utiliser un formulaire natif OpenCode, contenant les deux paliers, leurs
-modèles et variantes, la raison connue, les choix accepter/refuser et le délai.
-Le formulaire est indépendant de l'auto-approbation des permissions OpenCode.
+Use a native OpenCode form, containing the two tiers, their models and variants,
+the known reason, the accept/refuse choices and the delay. The form is
+independent of OpenCode permission auto-approval.
 
-| Résultat | Comportement |
+| Result | Behavior |
 | --- | --- |
-| Accepter | Appliquer la proposition. |
-| Refuser ou fermer | Conserver le palier courant et poursuivre sur celui-ci. |
-| Aucune réponse après 60 secondes | Accepter automatiquement. Le délai démarre à la confirmation de création côté serveur, pas à l'affichage. |
-| Création impossible, mauvais serveur ou erreur de communication | Conserver le palier courant et signaler l'erreur ; ne pas assimiler l'erreur à une expiration. |
-| Arrêt de la session avant application | Invalider la proposition ; aucun changement tardif. |
+| Accept | Apply the proposal. |
+| Refuse or close | Keep the current tier and continue on it. |
+| No response after 60 seconds | Accept automatically. The delay starts at the server-side creation confirmation, not at display. |
+| Creation impossible, wrong server or communication error | Keep the current tier and report the error; do not conflate the error with an expiration. |
+| Session stop before application | Invalidate the proposal; no late change. |
 
-Un refus de descente peut faire dépasser le budget estimé, y compris sa limite
-haute. Un refus de montée demandée par la capacité conserve aussi le modèle
-courant : la requête peut alors échouer si celui-ci ne peut pas traiter le
-contexte. Ne pas masquer cette erreur ni changer de modèle sans accord.
+A refusal to descend may exceed the estimated budget, including its upper bound.
+A refusal to ascend requested by capacity also keeps the current model: the
+request may then fail if it cannot handle the context. Do not mask this error or
+change model without agreement.
 
-Les réponses et annulations natives ne sont pas atomiques. Une seule décision
-terminale est prise par un arbitre local : la première décision **traitée**
-gagne. Un refus cliqué avant la fin mais traité après l'expiration peut donc être
-ignoré. Le formulaire est ensuite annulé de manière ciblée ; une panne peut le
-laisser affiché. Les réponses et délais tardifs ne modifient jamais le palier.
-Les propositions d'une même session sont coordonnées afin d'éviter doubles
-questions et décisions contradictoires ; les sessions restent indépendantes.
+Native responses and cancellations are not atomic. A single terminal decision is
+taken by a local arbiter: the first **processed** decision wins. A refusal clicked
+before the end but processed after expiration may therefore be ignored. The form
+is then canceled in a targeted manner; a failure may leave it displayed. Late
+responses and delays never modify the tier. Proposals from the same session are
+coordinated to avoid double questions and contradictory decisions; sessions
+remain independent.
 
-## Intégration et état
+## Integration and state
 
-- Le contexte plugin ne fournit pas directement les formulaires. Pour le service
-  partagé, utiliser le client public `@opencode/client` et `Service.discover` /
-  `Service.headers`, puis vérifier que le serveur découvert est bien l'hôte du
-  plugin avant toute mutation. Ne jamais journaliser les identifiants. Souscrire
-  aux événements natifs de formulaire avant sa création ; filtrer par session et
-  formulaire. La présentation de question via `metadata.kind = "question"` est
-  vérifiée dans le code OpenCode 2.4.2, mais n'est pas une garantie générale de
-  l'API.
-- En `--standalone` standard, l'adresse et l'authentification du serveur privé
-  ne sont pas fournies au plugin : ne pas se connecter par erreur à un autre
-  service. La confirmation est alors indisponible et le palier courant est
-  conservé. Un hôte SDK embarqué sans HTTP nécessiterait une intégration
-  explicite de l'application, hors de ce périmètre.
-- L'attente du formulaire, son délai et l'application restent liés à l'exécution
-  active et à son interruption. Après arrêt ou rechargement, invalider les
-  anciennes propositions et nettoyer leurs formulaires au mieux ; une ancienne
-  échéance ne devient jamais un accord après redémarrage.
-- « Appliqué » désigne ici le modèle sélectionné par Tier Router dans son hook
-  de résolution ; cela ne prouve ni son exécution ni le choix final après les
-  hooks ou plugins suivants. L'identité du palier courant suit cette sélection,
-  pas seulement un index susceptible de changer après réordonnancement de la
-  configuration. Conserver par session les métadonnées nécessaires à sa reprise,
-  sans prompts ni sorties d'outil. Un changement de configuration ne doit pas
-  produire une substitution silencieuse. Si le palier précédent ne peut pas
-  être retrouvé lors d'une reprise, signaler la situation et ne pas sélectionner
-  un autre palier sans confirmation.
-- Conserver les protections existantes de validation, de capacité et d'erreurs.
-  Le journal reste limité aux métadonnées ; distinguer proposition, décision,
-  sélection par Tier Router et erreur sans inclure le contenu des messages.
-- Une interruption ou un crash entre l'intention durable `applying` et le
-  checkpoint durable de sélection laisse un état ambigu qui bloque les
-  transitions suivantes ; ne jamais le convertir en sélection ou refus supposé.
-- Échec de stockage après le checkpoint final : l'état durable valide fait
-  autorité. Si l'écriture de sélection a commité puis rejette et que la
-  restauration d'`applying` échoue elle aussi, la reprise considère `selected`
-  comme la sélection du routeur et non comme un état ambigu. Seul un état
-  durable `applying` bloque. Compromis assumé (arbitrage utilisateur du
-  2026-12-01) : il évite un blocage définitif quand la restauration du marqueur
-  conservateur est impossible, sans prétendre prouver l'exécution ni le modèle
-  final après les autres hooks.
+- The plugin context does not directly provide forms. For the shared service, use
+  the public client `@opencode/client` and `Service.discover` / `Service.headers`,
+  then verify that the discovered server is indeed the plugin's host before any
+  mutation. Never log credentials. Subscribe to native form events before its
+  creation; filter by session and form. The presentation of a question via
+  `metadata.kind = "question"` is verified in the OpenCode 2.4.2 code, but is not
+  a general guarantee of the API.
+- In standard `--standalone`, the address and authentication of the private
+  server are not provided to the plugin: do not connect by mistake to another
+  service. Confirmation is then unavailable and the current tier is kept. An
+  embedded SDK host without HTTP would require an explicit integration of the
+  application, outside this scope.
+- Waiting for the form, its delay and the application remain tied to the active
+  execution and its interruption. After stop or reload, invalidate old proposals
+  and clean up their forms as best as possible; an old deadline never becomes an
+  agreement after restart.
+- "Applied" here designates the model selected by Tier Router in its resolution
+  hook; this proves neither its execution nor the final choice after the
+  following hooks or plugins. The identity of the current tier follows this
+  selection, not only an index likely to change after reordering of the
+  configuration. Keep per session the metadata necessary for its resumption,
+  without prompts or tool outputs. A configuration change must not produce a
+  silent substitution. If the previous tier cannot be found during a resumption,
+  report the situation and do not select another tier without confirmation.
+- Keep the existing validation, capacity and error protections. The log remains
+  limited to metadata; distinguish proposal, decision, selection by Tier Router
+  and error without including the content of messages.
+- An interruption or crash between the durable `applying` intention and the
+  durable selection checkpoint leaves an ambiguous state that blocks the
+  following transitions; never convert it into an assumed selection or refusal.
+- Storage failure after the final checkpoint: the valid durable state is
+  authoritative. If the selection write committed then rejects and the
+  restoration of `applying` also fails, resumption considers `selected` as the
+  router's selection and not as an ambiguous state. Only a durable `applying`
+  state blocks. Assumed trade-off (user arbitration of 2026-12-01): it avoids a
+  definitive blockage when restoration of the conservative marker is impossible,
+  without claiming to prove the execution nor the final model after the other
+  hooks.
 
-## Vérification et documentation
+## Verification and documentation
 
-- Tests du routeur : premier choix, montées et descentes, variantes, forçage,
-  absence de confirmation quand rien ne change, modes `shadow` et `off`, tâches
-  automatiques, refus malgré budget ou capacité, reprise et modifications de
-  configuration. Vérifier la compatibilité des anciens fichiers de config.
-- Tests du cycle formulaire : réponse, fermeture, délai, arbitrage en course,
-  arrêt, rechargement, erreur réseau, autre serveur, plusieurs sessions et
-  absence de mutation tardive. Tester le nettoyage ciblé et documenter son
-  caractère best effort.
-- Tests des notifications : bon destinataire par session, contenu du toast,
-  absence de doublon pour un palier inchangé, fermeture/désabonnement et
-  reconnexion. Vérifier les exports GUI et TUI et l'absence de publication de
-  message conversationnel.
-- Vérification interactive avec Desktop et terminal sur OpenCode 2.4.2 : toasts,
-  réponse au formulaire, délai et arrêt. Vérifier également dans le web que le
-  formulaire natif de confirmation fonctionne, et qu'en mode information aucun
-  toast ou résumé n'est publié. Ne pas présenter ces essais comme effectués s'ils
-  sont impossibles dans l'environnement de développement.
-- Mettre à jour `README.md` et `README.fr.md`, reconstruire le bundle GUI suivi
-  par le dépôt, et documenter les limites : absence de feedback informatif web,
-  formulaire indépendant de l'auto-approbation, service partagé, course au délai,
-  risque de dépassement du budget et dépendance aux API expérimentales.
+- Router tests: first choice, ascents and descents, variants, forcing, absence of
+  confirmation when nothing changes, `shadow` and `off` modes, automatic tasks,
+  refusal despite budget or capacity, resumption and configuration modifications.
+  Verify the compatibility of old config files.
+- Form cycle tests: response, closing, delay, race arbitration, stop, reload,
+  network error, other server, multiple sessions and absence of late mutation.
+  Test the targeted cleanup and document its best-effort nature.
+- Notification tests: correct recipient per session, toast content, absence of
+  duplicate for an unchanged tier, closing/unsubscription and reconnection.
+  Verify the GUI and TUI exports and the absence of publication of a
+  conversational message.
+- Interactive verification with Desktop and terminal on OpenCode 2.4.2: toasts,
+  form response, delay and stop. Also verify in web that the native confirmation
+  form works, and that in information mode no toast or summary is published. Do
+  not present these trials as performed if they are impossible in the
+  development environment.
+- Update `README.md` and `README.fr.md`, rebuild the GUI bundle tracked by the
+  repository, and document the limits: absence of web informational feedback,
+  form independent of auto-approval, shared service, delay race, risk of budget
+  overrun and dependence on experimental APIs.
 
-## Hors périmètre
+## Out of scope
 
-Résumé/message conversationnel, toast web, panneau web additionnel, modification
-d'OpenCode, confirmation de permission native, réglage d'un délai
-personnalisable, routage multi-fournisseurs, réessai automatique et récupération
-de secrets par des moyens non documentés.
+Conversational summary/message, web toast, additional web panel, modification of
+OpenCode, native permission confirmation, setting of a customizable delay,
+multi-provider routing, automatic retry and recovery of secrets by undocumented
+means.

@@ -1,7 +1,5 @@
 # opencode-tier-router
 
-English | [Français](README.fr.md)
-
 An OpenCode V2 plugin that picks the **model + variant** pair of a cost tier for
 every request in an `auto` session, on Jev's advice.
 

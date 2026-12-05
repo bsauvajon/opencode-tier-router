@@ -1,66 +1,66 @@
 # Design — `opencode-tier-router`
 
 Date: 2026-11-29
-Status: proposé (en attente d'approbation)
+Status: proposed (awaiting approval)
 
 ## Intent
 
-Un plugin OpenCode V2 qui choisit, à chaque requête, le **modèle et le variant** à
-utiliser parmi une échelle de paliers configurable, en s'appuyant sur le Jev fourni
-par le provider `opencode` (pas de clé externe) et sur le coût réel de la session.
+An OpenCode V2 plugin that chooses, on every request, the **model and variant** to
+use from a configurable ladder of tiers, relying on the Jev provided by the
+`opencode` provider (no external key) and on the real cost of the session.
 
-Pourquoi : `reasoning-router` ne fait varier que l'effort d'un modèle unique et
-refuse les modèles opencode-go. Ici, on veut l'inverse — un palier = un couple
-`(modèle, variant)` — sans réécriture HTTP, en restant 100 % OpenCode (Go ou Zen).
+Why: `reasoning-router` only varies the effort of a single model and refuses
+opencode-go models. Here, we want the opposite — one tier = one `(model, variant)`
+pair — without HTTP rewriting, staying 100% OpenCode (Go or Zen).
 
 ## Non-goals
 
-- Routage vers un autre provider : impossible avec `experimental.model.resolve`
-  (« A model from another provider fails as unavailable »).
-- Routage par outil (tool-level) ou par sous-agent.
-- Interface graphique (barre sous le composer, etc.).
-- Facturation réelle : le coût vient de ce qu'OpenCode rapporte, pas d'un appel API.
-- Remplacer `/model` : le choix explicite de l'utilisateur reste souverain hors alias.
+- Routing to another provider: impossible with `experimental.model.resolve`
+  ("A model from another provider fails as unavailable").
+- Tool-level or per-subagent routing.
+- Graphical interface (bar under the composer, etc.).
+- Real billing: the cost comes from what OpenCode reports, not from an API call.
+- Replacing `/model`: the user's explicit choice remains sovereign outside the alias.
 
 ## Anti-goals
 
-- Modifier silencieusement une session qui n'utilise pas l'alias `auto`.
-- Bloquer ou faire échouer une requête parce que Jev est lent/indisponible.
-- Envoyer du code ou des sorties d'outils au classifieur.
-- Écrire des prompts, des credentials ou des erreurs brutes dans les logs.
+- Silently modifying a session that does not use the `auto` alias.
+- Blocking or failing a request because Jev is slow/unavailable.
+- Sending code or tool outputs to the classifier.
+- Writing prompts, credentials or raw errors to the logs.
 
 ## Constraints
 
-- OpenCode V2 ≥ 2.0.18 (testé ici sur 2.4.2), plugin Promise (`Plugin.define`).
-- Providers cibles : `opencode-go` et `opencode` (Zen) — tous deux servis par
-  `@ai-sdk/openai-compatible`, donc même mécanique, providers configurables.
-- Jev : `opencode/jev-1.14` (repli `jev-1.13`), via `ctx.experimental.generate.decisions`.
-  API vérifiée : questions `predicate` / `choice` / `score`, réponses avec
-  `probability` ou `confidence`, et `cost`/`tokens` du classifieur.
-- Aucun secret dans la config. Aucune dépendance runtime hors `@opencode/plugin`.
+- OpenCode V2 ≥ 2.0.18 (tested here on 2.4.2), Promise plugin (`Plugin.define`).
+- Target providers: `opencode-go` and `opencode` (Zen) — both served by
+  `@ai-sdk/openai-compatible`, hence the same mechanics, configurable providers.
+- Jev: `opencode/jev-1.14` (fallback `jev-1.13`), via `ctx.experimental.generate.decisions`.
+  Verified API: `predicate` / `choice` / `score` questions, answers with
+  `probability` or `confidence`, and the classifier's `cost`/`tokens`.
+- No secrets in the config. No runtime dependency outside `@opencode/plugin`.
 
 ## Approaches considered
 
-1. **Alias `auto` + hook `experimental.model.resolve`** (retenu).
-   On ajoute un modèle `auto` au provider existant ; à chaque résolution, si le
-   modèle demandé est `auto`, on le remplace par `(modèle, variant)` du palier
-   décidé. Natif : pas de body à réécrire, l'authentification et la connexion du
-   provider restent celles d'OpenCode. La session garde `auto` comme modèle
-   sélectionné, seul le message assistant porte le modèle réel.
-2. **Réécriture HTTP** (comme `reasoning-router`).
-   Hook `http.request`, remplacement du champ `model` et de l'effort dans le body.
-   Fonctionne pour tout provider, mais dépend du protocole réel (openai-compatible
-   vs responses), fragile à chaque évolution, et duplique l'auth. Rejeté.
-3. **Interception transparente de tous les modèles opencode-go** (à la Hermes).
-   Aucun alias à sélectionner, mais écrase les choix explicites de l'utilisateur et
-   surprend en cas de bug. Rejeté pour la v1 ; réactivable via `scope: "all"` plus tard.
+1. **`auto` alias + `experimental.model.resolve` hook** (chosen).
+   We add an `auto` model to the existing provider; on each resolution, if the
+   requested model is `auto`, we replace it with the `(model, variant)` of the
+   decided tier. Native: no body to rewrite, the provider's authentication and
+   connection remain OpenCode's. The session keeps `auto` as the selected model;
+   only the assistant message carries the real model.
+2. **HTTP rewriting** (like `reasoning-router`).
+   `http.request` hook, replacing the `model` field and the effort in the body.
+   Works for any provider, but depends on the real protocol (openai-compatible
+   vs responses), fragile with every change, and duplicates auth. Rejected.
+3. **Transparent interception of all opencode-go models** (Hermes-style).
+   No alias to select, but overrides the user's explicit choices and surprises
+   in case of a bug. Rejected for v1; can be re-enabled via `scope: "all"` later.
 
 ## Design
 
 ### 1. Alias
 
-`setup()` enregistre un modèle `auto` sous chaque provider configuré
-(`providers: ["opencode-go"]` par défaut) via `ctx.model.transform` :
+`setup()` registers an `auto` model under each configured provider
+(`providers: ["opencode-go"]` by default) via `ctx.model.transform`:
 
 ```ts
 editor.update(providerID, "auto", (model) => {
@@ -70,48 +70,48 @@ editor.update(providerID, "auto", (model) => {
 })
 ```
 
-`auto` est un clone des capacités du modèle le plus faible de l'échelle, pour ne
-jamais promettre une capacité que le palier choisi n'a pas.
+`auto` is a clone of the capabilities of the weakest model in the ladder, so as
+never to promise a capability that the chosen tier does not have.
 
-Première étape du plan (spike de vérification, avant tout le reste) : confirmer
-qu'un modèle ajouté à `opencode-go` apparaît et qu'une requête l'atteint
-(`ctx.model.list("opencode-go")` + une session de test).
+First step of the plan (verification spike, before everything else): confirm
+that a model added to `opencode-go` appears and that a request reaches it
+(`ctx.model.list("opencode-go")` + a test session).
 
-### 2. Décision
+### 2. Decision
 
-Hook `experimental.model.resolve`, scopé `{ providerID }`, ignoré si
-`event.model.id !== "auto"` ou `event.kind === "title"`.
+`experimental.model.resolve` hook, scoped `{ providerID }`, ignored if
+`event.model.id !== "auto"` or `event.kind === "title"`.
 
-Pour `kind === "compaction"` : palier le moins cher (résumé = tâche mécanique).
+For `kind === "compaction"`: cheapest tier (summary = mechanical task).
 
-Pour `kind === "primary"` :
+For `kind === "primary"`:
 
-1. Raccourcis, sans appel Jev :
-   - texte utilisateur < `minPromptChars` (défaut 12) → palier courant inchangé ;
-   - slash-command, ack court, continuation (`"continue"`, `"go"`, `"ok"`) →
-     inchangé ;
-   - pas de nouveau tour utilisateur depuis le dernier routage et palier inchangé
-     par la politique → inchangé.
-2. Sinon appel Jev (budget `timeoutMs`, défaut 900 ms) avec l'input borné :
-   message courant, jusqu'à 3 tours user/assistant précédents tronqués à 2 000
-   caractères, nom du modèle actif, estimation de taille de contexte, et le
-   snapshot de dépense (jour/mois). Jamais de sortie d'outil brute.
-3. Questions (mêmes axes que `hermes-jev-routing`) :
-   - `task_kind` (choice) : `plan | implement | debug | refactor | review | explain | chat`
-   - `complexity` (score, 5 niveaux)
+1. Shortcuts, without a Jev call:
+   - user text < `minPromptChars` (default 12) → current tier unchanged;
+   - slash command, short ack, continuation (`"continue"`, `"go"`, `"ok"`) →
+     unchanged;
+   - no new user turn since the last routing and tier unchanged by the policy →
+     unchanged.
+2. Otherwise Jev call (`timeoutMs` budget, default 900 ms) with bounded input:
+   current message, up to 3 previous user/assistant turns truncated to 2,000
+   characters, name of the active model, context size estimate, and the spend
+   snapshot (day/month). Never raw tool output.
+3. Questions (same axes as `hermes-jev-routing`):
+   - `task_kind` (choice): `plan | implement | debug | refactor | review | explain | chat`
+   - `complexity` (score, 5 levels)
    - `deep_reasoning` (predicate)
-   - `deserved_tier` (score, 5 niveaux, libellés = paliers configurés)
-4. Composition : `tier = max(deserved_tier, kindMinimumTier[kind])`, puis applique
-   la politique de coût (§4). Si `confidence < confidenceThreshold` (défaut 0.34)
-   sur `deserved_tier`, on garde le palier courant.
-5. Échec/timeout Jev → heuristique locale (mots-clés `debug|error|trace|race|
-   refactor|architecture|plan` + longueur + erreurs d'outils récentes), puis
-   `fallbackTier` (défaut : palier courant, sinon 0).
+   - `deserved_tier` (score, 5 levels, labels = configured tiers)
+4. Composition: `tier = max(deserved_tier, kindMinimumTier[kind])`, then applies
+   the cost policy (§4). If `confidence < confidenceThreshold` (default 0.34)
+   on `deserved_tier`, the current tier is kept.
+5. Jev failure/timeout → local heuristic (`debug|error|trace|race|
+   refactor|architecture|plan` keywords + length + recent tool errors), then
+   `fallbackTier` (default: current tier, otherwise 0).
 
-### 3. Table de paliers
+### 3. Tier table
 
-Configurée dans les options du plugin ; chaque entrée fixe **modèle et variant**
-(`variant: null` pour un modèle sans contrôle de raisonnement). Défaut livré :
+Configured in the plugin options; each entry fixes **model and variant**
+(`variant: null` for a model without reasoning control). Shipped default:
 
 ```jsonc
 "tiers": [
@@ -124,149 +124,149 @@ Configurée dans les options du plugin ; chaque entrée fixe **modèle et varian
 ]
 ```
 
-Justification des trois premiers crans :
+Justification of the first three rungs:
 
-- `quick` et `light` sont au même prix (0.15/M in) mais **spécialisés** : glm pour
-  le multimodal (vidéo) et les sorties longues (131k) au cache cher (0.03) ;
-  deepseek pour le texte courant au cache 10× moins cher (0.003) et 384k de sortie.
-  Ce sont deux usages, pas deux marches de prix.
-- `standard` (`mimo-v2.6-pro`, 0.435 / 0.87, cache 0.003625, multimodal) casse la
-  falaise 0.15 → 1.50 qui existait entre deepseek et qwen. Sans lui, tout
-  « implement » classé *standard* coûtait 10× le palier précédent.
-- `pro` (`qwen4-max`) écrit son cache à 1.875/M : un changement de modèle vers ce
-  palier en session chaude coûte cher, ce que la politique de cache doit refléter.
+- `quick` and `light` are at the same price (0.15/M in) but **specialised**: glm
+  for multimodal (video) and long outputs (131k) with an expensive cache (0.03);
+  deepseek for everyday text with a 10× cheaper cache (0.003) and 384k output.
+  They are two uses, not two price steps.
+- `standard` (`mimo-v2.6-pro`, 0.435 / 0.87, cache 0.003625, multimodal) breaks
+  the 0.15 → 1.50 cliff that existed between deepseek and qwen. Without it, every
+  "implement" classified *standard* cost 10× the previous tier.
+- `pro` (`qwen4-max`) writes its cache at 1.875/M: switching model to this tier
+  in a warm session is expensive, which the cache policy must reflect.
 
-Les variantes doivent exister pour le modèle (`reasoning_options` de models.dev) ;
-`variant: null` est autorisé uniquement quand le modèle n'expose aucun effort
-(`mimo-v2.6-pro`), et refusé sinon.
+Variants must exist for the model (`reasoning_options` from models.dev);
+`variant: null` is allowed only when the model exposes no effort
+(`mimo-v2.6-pro`), and refused otherwise.
 
-La table ci-dessus est le **défaut livré**. Au chargement, chaque entrée est
-validée contre le catalogue réel du provider : modèle absent → entrée écartée avec
-un avertissement nommant le palier ; variante absente → idem ; moins de 2 paliers
-valides restants → le plugin refuse de s'activer et l'explique dans le journal
-(pas de routage silencieux à un seul palier). Une erreur de configuration
-**explicite** (table fournie par l'utilisateur) reste, elle, bruyante et bloquante.
+The table above is the **shipped default**. At load, each entry is validated
+against the provider's real catalogue: missing model → entry discarded with a
+warning naming the tier; missing variant → same; fewer than 2 remaining valid
+tiers → the plugin refuses to activate and explains it in the log (no silent
+single-tier routing). An **explicit** configuration error (table provided by the
+user) remains loud and blocking.
 
-Prix : lus depuis `model.cost` du provider (models.dev), avec surcharge possible
-par palier (`usd: { input, output, cacheRead }`) pour un provider sans prix.
+Prices: read from the provider's `model.cost` (models.dev), with a possible
+per-tier override (`usd: { input, output, cacheRead }`) for a provider without
+prices.
 
-### 3 bis. Garde de capacité
+### 3 bis. Capacity guard
 
-Un palier plus cher n'est pas un sur-ensemble : `gemini-4-argon` plafonne à 65k
-tokens de sortie quand `kimi-k3.1-pro` en sort 1M. Avant d'appliquer un palier, on
-vérifie qu'il couvre le besoin du tour :
+A more expensive tier is not a superset: `gemini-4-argon` caps at 65k output
+tokens while `kimi-k3.1-pro` outputs 1M. Before applying a tier, we check that
+it covers the turn's need:
 
-- `limit.context` ≥ contexte estimé (system + messages + outils) ;
-- `limit.output` ≥ sortie attendue (`options.maxTokens`, à défaut la sortie max du
-  modèle courant).
+- `limit.context` ≥ estimated context (system + messages + tools);
+- `limit.output` ≥ expected output (`options.maxTokens`, otherwise the max output
+  of the current model).
 
-Si le palier décidé ne couvre pas, on prend le **moins cher** des paliers qui
-couvre ; si aucun ne couvre, on garde le modèle courant. Cette garde s'applique
-aussi bien à la montée qu'à la descente.
+If the decided tier does not cover, we take the **cheapest** of the covering
+tiers; if none covers, we keep the current model. This guard applies both to
+upgrades and downgrades.
 
-### 4. Politique de coût
+### 4. Cost policy
 
-- **Budget machine** : `budget.dailyUsd` / `budget.monthlyUsd` optionnels,
-  `softRatio` 0.7, `hardRatio` 0.9. Un seul plafond pour toute la machine, pas un
-  plafond par projet. Compteur alimenté par `session.step.ended` (`cost`, `tokens`,
-  `assistantMessageID`) de **toutes** les sessions, y compris celles qui n'utilisent
-  pas `auto`. Persistance : journal append-only commun à tous les projets
-  (`~/.local/share/opencode/tier-router/spend.jsonl`) avec déduplication par
-  `assistantMessageID`, plutôt que `ctx.storage` (dont la portée par location
-  n'est pas garantie et ferait compter N fois la même dépense quand N projets
-  chargent le plugin). Agrégats jour/mois recalculés au chargement, remis à zéro
-  au changement de jour/mois local.
-- Sous `softRatio` : on ne peut pas monter au-delà du palier dont le coût estimé
-  d'un appel typique (tokens d'entrée du tour × prix entrée + `maxTokens` × prix
-  sortie) dépasse la marge restante.
-- Au-dessus de `hardRatio` : plancher au palier le moins cher, quel que soit Jev.
-- **Cache** : changer de modèle invalide le cache de prompt. Tant que la mesure
-  n'a pas prouvé le contraire (voir étape de mesure ci-dessous), **tout**
-  changement de palier — variant compris — est traité comme un changement de
-  cache et soumis à la même garde. Si le dernier pas a lu plus de
-  `cache.minTokens` (défaut 20 000) en cache, on n'accepte un changement que si
-  l'écart de palier ≥ `cache.minTierDelta` (défaut 1) et si l'économie estimée
-  dépasse `cache.maxPenaltyUsd` (défaut 0.05) ; sinon on garde le couple courant.
-- **Mesure préalable** (étape du plan, avant de finaliser cette politique) :
-  session chaude de 2 requêtes identiques, puis même modèle avec un variant
-  différent, comparaison des tokens `cacheRead`/`cacheWrite` rapportés par
-  `session.step.ended`. Résultat consigné dans le README. Si le cache survit au
-  changement de variant, la garde est relâchée pour les changements de variant
-  uniquement ; elle ne l'est jamais pour un changement de modèle.
-- Le coût du classifieur Jev (`cost` de la réponse decisions) est ajouté au
-  compteur, pour ne pas le rendre invisible.
+- **Machine-wide budget**: optional `budget.dailyUsd` / `budget.monthlyUsd`,
+  `softRatio` 0.7, `hardRatio` 0.9. A single cap for the whole machine, not a
+  per-project cap. Counter fed by `session.step.ended` (`cost`, `tokens`,
+  `assistantMessageID`) from **all** sessions, including those that do not use
+  `auto`. Persistence: append-only log shared by all projects
+  (`~/.local/share/opencode/tier-router/spend.jsonl`) with deduplication by
+  `assistantMessageID`, rather than `ctx.storage` (whose per-location scope is
+  not guaranteed and would count the same spend N times when N projects load the
+  plugin). Day/month aggregates recomputed at load, reset on local day/month
+  change.
+- Below `softRatio`: one cannot go above the tier whose estimated cost of a
+  typical call (turn input tokens × input price + `maxTokens` × output price)
+  exceeds the remaining margin.
+- Above `hardRatio`: floor at the cheapest tier, whatever Jev says.
+- **Cache**: changing model invalidates the prompt cache. Until measurement
+  proves otherwise (see measurement step below), **every** tier change —
+  variant included — is treated as a cache change and subject to the same guard.
+  If the last step read more than `cache.minTokens` (default 20,000) from cache,
+  a change is accepted only if the tier gap ≥ `cache.minTierDelta` (default 1)
+  and the estimated saving exceeds `cache.maxPenaltyUsd` (default 0.05);
+  otherwise the current pair is kept.
+- **Prior measurement** (plan step, before finalising this policy): warm session
+  of 2 identical requests, then same model with a different variant, comparison
+  of the `cacheRead`/`cacheWrite` tokens reported by `session.step.ended`.
+  Result recorded in the README. If the cache survives a variant change, the
+  guard is relaxed for variant changes only; it is never relaxed for a model
+  change.
+- The Jev classifier cost (`cost` of the decisions answer) is added to the
+  counter, so as not to make it invisible.
 
-### 5. Stickyness
+### 5. Stickiness
 
-Par session : `{ tier, model, variant, lastTurnID }`. Montée immédiate. Descente
-seulement au premier tour utilisateur suivant (marqué par le hook `prompt`) et si
-la décision est inférieure d'au moins `downgradeDelta` (défaut 1). Objectif : ne
-pas osciller entre deux paliers voisins d'un tour à l'autre.
+Per session: `{ tier, model, variant, lastTurnID }`. Immediate upgrade. Downgrade
+only on the first following user turn (marked by the `prompt` hook) and if the
+decision is lower by at least `downgradeDelta` (default 1). Goal: not to oscillate
+between two neighbouring tiers from one turn to the next.
 
-### 6. Modes et observabilité
+### 6. Modes and observability
 
-- `mode: "auto" | "shadow" | "off"` (défaut `auto`).
-  - `auto` : la décision est appliquée.
-  - `shadow` : `auto` est **quand même résolu** vers le palier sticky de la
-    session (initialisé au palier le moins cher, ou à `fallbackTier`) pour que la
-    requête aboutisse ; la décision calculée est journalisée comme
-    `wouldRouteTo`, jamais appliquée. C'est le mode de vérification : on compare
-    ce que Jev voulait à ce qui a servi, sans risquer un mauvais routage.
-  - `off` : hook non enregistré.
-- Journal JSONL (`decisionsLogPath`, défaut
-  `~/.local/share/opencode/tier-router/decisions.jsonl`) : timestamp, session,
-  kind, palier décidé, modèle/variant servis, source (`jev|heuristic|sticky`),
-  confiance, coût du classifieur, raison du refus éventuel. Aucun contenu de
-  prompt, aucune sortie d'outil.
-- Commande `/tier-router` : affiche le palier courant, la dépense du jour, et
-  `last` (dernière décision). Outil `tier_router` minimal pour forcer un palier
-  sur la session courante (`sessionID` + `tier`), utile pour tester.
+- `mode: "auto" | "shadow" | "off"` (default `auto`).
+  - `auto`: the decision is applied.
+  - `shadow`: `auto` is **still resolved** to the session's sticky tier
+    (initialised to the cheapest tier, or to `fallbackTier`) so that the request
+    succeeds; the computed decision is logged as `wouldRouteTo`, never applied.
+    This is the verification mode: we compare what Jev wanted to what was
+    served, without risking a bad routing.
+  - `off`: hook not registered.
+- JSONL log (`decisionsLogPath`, default
+  `~/.local/share/opencode/tier-router/decisions.jsonl`): timestamp, session,
+  kind, decided tier, served model/variant, source (`jev|heuristic|sticky`),
+  confidence, classifier cost, reason for any refusal. No prompt content, no
+  tool output.
+- `/tier-router` command: shows the current tier, the day's spend, and `last`
+  (last decision). Minimal `tier_router` tool to force a tier on the current
+  session (`sessionID` + `tier`), useful for testing.
 
-### 7. Livraison
+### 7. Delivery
 
-- Code dans `~/.config/opencode/plugins/tier-router/` (dossier local, sans build),
-  déclaré dans `opencode.json` : `{ "package": "./plugins/tier-router", "options": { ... } }`.
-- Dépôt git `opencode-tier-router` avec `README.md` (installation, options,
-  tableau des paliers, limites), `src/`, `test/`, et ce design.
-- Tests : `bun test` (unitaires : composition de palier, politique de coût,
-  cache, stickyness, parsing/validation de config, fallback heuristique).
-- Vérification finale : session réelle en `shadow` (journal), puis `auto`
-  (modèle servi vérifié dans le message assistant), puis budget soft/hard simulé.
+- Code in `~/.config/opencode/plugins/tier-router/` (local folder, no build),
+  declared in `opencode.json`: `{ "package": "./plugins/tier-router", "options": { ... } }`.
+- Git repository `opencode-tier-router` with `README.md` (installation, options,
+  tier table, limits), `src/`, `test/`, and this design.
+- Tests: `bun test` (unit: tier composition, cost policy, cache, stickiness,
+  config parsing/validation, heuristic fallback).
+- Final verification: real session in `shadow` (log), then `auto` (served model
+  verified in the assistant message), then simulated soft/hard budget.
 
-## Risques
+## Risks
 
-- Un modèle ajouté à un provider géré (`opencode-go`) pourrait être écrasé par un
-  refresh du catalogue. Mitigation : transform réappliqué à chaque reload ; test
-  de non-régression au démarrage.
-- `experimental.*` peut changer : le hook et `generate.decisions` sont marqués
-  expérimentaux. Mitigation : détection au chargement + message clair, pas de
-  crash silencieux.
-- Jev peut être lent : budget court, fallback heuristique, et jamais de blocage
-  de la requête.
+- A model added to a managed provider (`opencode-go`) could be overwritten by a
+  catalogue refresh. Mitigation: transform reapplied on each reload;
+  non-regression test at startup.
+- `experimental.*` may change: the hook and `generate.decisions` are marked
+  experimental. Mitigation: detection at load + clear message, no silent crash.
+- Jev may be slow: short budget, heuristic fallback, and never blocking the
+  request.
 
-## Décisions prises par le builder (à relire)
+## Decisions made by the builder (to be reviewed)
 
-1. **`shadow` résout `auto`** vers le palier sticky (défaut : le moins cher) et ne
-   journalise que la décision calculée. Sinon, toute requête `auto` échouerait en
+1. **`shadow` resolves `auto`** to the sticky tier (default: the cheapest) and
+   only logs the computed decision. Otherwise, every `auto` request would fail in
    shadow.
-2. **Budget = plafond machine**, journal de dépense commun avec déduplication par
-   `assistantMessageID`, indépendant de la portée de `ctx.storage`.
-3. **Table de paliers = défaut livré à 6 crans** (`quick, light, standard, pro,
-   strong, max`), `mimo-v2.6-pro` intercalé pour casser la falaise 0.15 → 1.50,
-   validée contre le catalogue réel : entrées inconnues écartées avec
-   avertissement, refus d'activation sous 2 paliers valides.
-4. **Cache : conservateur d'abord.** Tout changement de palier est gardé comme un
-   changement de cache jusqu'à la mesure `cacheRead` prévue au plan.
-5. **`kind === "generate"`** (titres, appels transitoires) → palier le moins cher,
-   comme `compaction`.
-6. Un `tier_router` explicite (outil) prime sur la décision de Jev mais **pas** sur
-   le plancher budgétaire `hardRatio`.
-7. **Garde de capacité** avant tout routage : un palier plus cher n'est pas un
-   sur-ensemble (`gemini-4-argon` sort 65k tokens max, `kimi-k3.1-pro` 1M). Si le
-   palier ne couvre pas contexte/sortie, on prend le moins cher qui couvre.
-8. **`variant: null`** autorisé seulement pour un modèle sans contrôle d'effort
-   (`mimo-v2.6-pro`) ; refusé si le modèle expose des `reasoning_options`.
+2. **Budget = machine cap**, shared spend log with deduplication by
+   `assistantMessageID`, independent of `ctx.storage`'s scope.
+3. **Tier table = shipped default with 6 rungs** (`quick, light, standard, pro,
+   strong, max`), `mimo-v2.6-pro` inserted to break the 0.15 → 1.50 cliff,
+   validated against the real catalogue: unknown entries discarded with a
+   warning, activation refused below 2 valid tiers.
+4. **Cache: conservative first.** Every tier change is guarded as a cache change
+   until the `cacheRead` measurement planned in the plan.
+5. **`kind === "generate"`** (titles, transient calls) → cheapest tier, like
+   `compaction`.
+6. An explicit `tier_router` (tool) takes precedence over Jev's decision but
+   **not** over the `hardRatio` budget floor.
+7. **Capacity guard** before any routing: a more expensive tier is not a
+   superset (`gemini-4-argon` outputs 65k tokens max, `kimi-k3.1-pro` 1M). If the
+   tier does not cover context/output, take the cheapest that covers.
+8. **`variant: null`** allowed only for a model without effort control
+   (`mimo-v2.6-pro`); refused if the model exposes `reasoning_options`.
 
 ## Open questions
 
-Aucune bloquante.
+None blocking.

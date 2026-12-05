@@ -2,41 +2,41 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Une page de configuration `tier-router` dans Settings (Desktop et web), avec `~/.local/share/opencode/tier-router/config.json` comme unique source, appliquée à chaud sur toutes les instances.
+**Goal:** A `tier-router` configuration page in Settings (Desktop and web), with `~/.local/share/opencode/tier-router/config.json` as the single source, applied live to every instance.
 
-**Architecture:** Le serveur lit le fichier via un `ConfigStore` (défauts, migration one-shot des options, vérification de `mtime` à chaque décision). Le routeur consomme un accesseur `() => RouterConfig`. Le GUI Solid appelle un RPC (`getConfig`, `saveConfig`, `status`, `probeClassifier`) qui valide, écrit atomiquement et remplace la config.
+**Architecture:** The server reads the file through a `ConfigStore` (defaults, one-shot migration of options, `mtime` check on every decision). The router consumes an accessor `() => RouterConfig`. The Solid GUI calls an RPC (`getConfig`, `saveConfig`, `status`, `probeClassifier`) that validates, writes atomically and replaces the config.
 
-**Tech Stack:** TypeScript (Bun, pas de build serveur), `@opencode/plugin` 2.4.2 (`rpc`, `gui`), Solid + Vite pour le bundle GUI, `bun test`.
+**Tech Stack:** TypeScript (Bun, no server build), `@opencode/plugin` 2.4.2 (`rpc`, `gui`), Solid + Vite for the GUI bundle, `bun test`.
 
 **Spec:** `docs/superpowers/specs/2026-11-29-gui-settings-design.md`
 
 ## Global Constraints
 
-- Chemin unique : `~/.local/share/opencode/tier-router/config.json`. Aucune option de config dans `opencode.json` ; `decisionsLogPath` et `ledgerPath` sont fixes.
-- `setup` ne lève jamais pour une raison de config : RPC, ledger et hooks sont enregistrés même si le routage est inactif.
-- Un enregistrement invalide ne modifie ni le fichier ni la config active.
-- `saveConfig` refuse toute modification de `providers` (`restart_required`).
-- `aliasID = "auto"`, `sourceModelID = "glm-5.3-flash"` : constantes, hors schema.
-- Le bundle GUI est un seul CJS committé dans `dist/gui-experimental.cjs`.
-- Aucune dépendance runtime ajoutée côté serveur ; `vite`, `vite-plugin-solid`, `solid-js` en devDependencies.
-- Les logs et le RPC ne contiennent jamais de contenu de prompt.
+- Single path: `~/.local/share/opencode/tier-router/config.json`. No config option in `opencode.json`; `decisionsLogPath` and `ledgerPath` are fixed.
+- `setup` never throws for a config reason: RPC, ledger and hooks are registered even when routing is inactive.
+- An invalid save modifies neither the file nor the active config.
+- `saveConfig` refuses any change to `providers` (`restart_required`).
+- `aliasID = "auto"`, `sourceModelID = "glm-5.3-flash"`: constants, outside the schema.
+- The GUI bundle is a single CJS committed in `dist/gui-experimental.cjs`.
+- No runtime dependency added on the server side; `vite`, `vite-plugin-solid`, `solid-js` as devDependencies.
+- Logs and the RPC never contain prompt content.
 
 ## Review Focus
 
-- Fichier supprimé pendant que le serveur tourne : la config courante reste active, aucune décision ne lève.
-- Deux instances écrivent en même temps : la dernière sauvegarde gagne, le perdant ne corrompt pas le fichier (écriture atomique).
-- Sauvegarde avec un palier dont le modèle a disparu du catalogue : refus, fichier intact, message nommant le palier.
-- Fenêtre Settings ouverte pendant une sauvegarde faite ailleurs : `status` et la config se rafraîchissent via l'événement `changed`.
-- `dist/gui-experimental.cjs` plus vieux que les sources : le build de vérification échoue avant toute publication.
+- File deleted while the server is running: the current config stays active, no decision throws.
+- Two instances write at the same time: the last save wins, the loser does not corrupt the file (atomic write).
+- Save with a tier whose model has disappeared from the catalogue: refused, file intact, message naming the tier.
+- Settings window open during a save made elsewhere: `status` and the config refresh through the `changed` event.
+- `dist/gui-experimental.cjs` older than the sources: the verification build fails before any publication.
 
 ---
 
-### Task 1: ConfigStore — fichier unique, défauts, migration
+### Task 1: ConfigStore — single file, defaults, migration
 
 **Files:**
 - Create: `src/configstore.ts`
 - Create: `test/configstore.test.ts`
-- Modify: `src/config.ts` (export du schema de validation réutilisable, `parseConfigObject`)
+- Modify: `src/config.ts` (export of the reusable validation schema, `parseConfigObject`)
 
 **Interfaces:**
 - Produces: `export const CONFIG_PATH: string`
@@ -45,7 +45,7 @@
 - Produces: `export async function writeConfigFile(path: string, config: unknown): Promise<{ ok: true } | { ok: false; errors: string[] }>`
 - Produces: `export function defaultsJson(): unknown`
 
-- [ ] **Step 1: Écrire les tests**
+- [ ] **Step 1: Write the tests**
 
 ```ts
 test("crée le fichier aux défauts quand il est absent", async () => {
@@ -111,23 +111,23 @@ test("un chemin non inscriptible renvoie une erreur, ne lève pas", async () => 
 });
 ```
 
-- [ ] **Step 2: Lancer, voir échouer** — `bun test test/configstore.test.ts` → module manquant.
+- [ ] **Step 2: Run, see it fail** — `bun test test/configstore.test.ts` → missing module.
 
-- [ ] **Step 3: Implémenter**
+- [ ] **Step 3: Implement**
 
-`src/config.ts` expose `parseConfigObject(raw: unknown): RouterConfig` (le corps actuel de `parseConfig`, sans lecture d'options) et garde `parseConfig` comme enveloppe. `configstore.ts` : `defaultsJson()` construit un document complet (`version: 1`, providers, mode, tiers, classifier, kindMinimumTier, budget, cache, downgradeDelta, fallbackTier) ; `loadConfigFile` crée-le si absent, migre les options si le fichier vient d'être créé et que `options` porte au moins une clé de config, sinon parse ; `writeConfigFile` valide (schema + `validateTiers` contre le catalogue n'est **pas** fait ici, il l'est par l'appelant qui a le catalogue), écrit `.tmp` puis `rename`.
+`src/config.ts` exposes `parseConfigObject(raw: unknown): RouterConfig` (the current body of `parseConfig`, without reading options) and keeps `parseConfig` as a wrapper. `configstore.ts`: `defaultsJson()` builds a complete document (`version: 1`, providers, mode, tiers, classifier, kindMinimumTier, budget, cache, downgradeDelta, fallbackTier); `loadConfigFile` creates it if absent, migrates the options if the file has just been created and `options` carries at least one config key, otherwise parses; `writeConfigFile` validates (schema + `validateTiers` against the catalogue is **not** done here, it is done by the caller that has the catalogue), writes `.tmp` then `rename`.
 
-- [ ] **Step 4: Vérifier** — `bun test test/configstore.test.ts` PASS.
+- [ ] **Step 4: Verify** — `bun test test/configstore.test.ts` PASS.
 
 - [ ] **Step 5: Commit** — `git commit -m "feat: config file as the single source of router settings"`
 
 ---
 
-### Task 2: Routeur sur accesseur + convergence mtime
+### Task 2: Router on accessor + mtime convergence
 
 **Files:**
 - Modify: `src/router.ts`, `src/types.ts`, `test/router.test.ts`, `test/helpers.ts`
-- Create: `src/configstore.ts` (ajout `current()`)
+- Create: `src/configstore.ts` (add `current()`)
 - Create: `test/convergence.test.ts`
 
 **Interfaces:**
@@ -135,7 +135,7 @@ test("un chemin non inscriptible renvoie une erreur, ne lève pas", async () => 
 - Produces: `openConfigStore(deps: { path: string; options: unknown }): Promise<ConfigStore>`
 - Modify: `RouterDeps.config: () => RouterConfig`
 
-- [ ] **Step 1: Écrire les tests**
+- [ ] **Step 1: Write the tests**
 
 ```ts
 test("le routeur relit la config quand le fichier change", async () => {
@@ -172,19 +172,19 @@ test("fichier supprimé pendant l'exécution : la config courante reste", async 
 });
 ```
 
-- [ ] **Step 2: Lancer, voir échouer** — `bun test test/convergence.test.ts`.
+- [ ] **Step 2: Run, see it fail** — `bun test test/convergence.test.ts`.
 
-- [ ] **Step 3: Implémenter**
+- [ ] **Step 3: Implement**
 
-`openConfigStore` garde un `StoredConfig` en mémoire et un `lastCheck` ; `refresh()` fait `statSync` si `Date.now() - lastCheck > 1000` (ou `force`), et recharge si `mtimeMs` a changé — un parse en échec conserve l'ancienne valeur et pousse l'erreur dans `errors`. `RouterDeps.config` devient une fonction ; dans `router.ts`, `stateFor` et `onModelResolve` appellent `deps.config()` une fois par requête et passent l'objet à `decide`. Mettre à jour `test/helpers.ts` (`config: () => parsed`).
+`openConfigStore` keeps a `StoredConfig` in memory and a `lastCheck`; `refresh()` does `statSync` if `Date.now() - lastCheck > 1000` (or `force`), and reloads if `mtimeMs` has changed — a failed parse keeps the old value and pushes the error into `errors`. `RouterDeps.config` becomes a function; in `router.ts`, `stateFor` and `onModelResolve` call `deps.config()` once per request and pass the object to `decide`. Update `test/helpers.ts` (`config: () => parsed`).
 
-- [ ] **Step 4: Vérifier** — `bun test` (toute la suite).
+- [ ] **Step 4: Verify** — `bun test` (the whole suite).
 
 - [ ] **Step 5: Commit** — `git commit -m "feat: router reads config through a reloading store"`
 
 ---
 
-### Task 3: RPC et handlers
+### Task 3: RPC and handlers
 
 **Files:**
 - Create: `src/rpc.ts`, `src/rpc-handlers.ts`
@@ -196,7 +196,7 @@ test("fichier supprimé pendant l'exécution : la config courante reste", async 
 - Produces: `createHandlers(deps: { store: ConfigStore; router: Router; ledger: SpendLedger; models: ModelOption[]; probe: () => Promise<{ latencyMs: number; model: string }>; checkTiers: (tiers: Tier[]) => string[] }): Handlers`
 - Produces: `interface ModelOption { model: string; variants: string[]; input: number; output: number; cacheRead: number; context: number; output: number }`
 
-- [ ] **Step 1: Écrire les tests**
+- [ ] **Step 1: Write the tests**
 
 ```ts
 test("getConfig renvoie la config, les erreurs et le catalogue", async () => {
@@ -233,32 +233,32 @@ test("probeClassifier rapporte une erreur sans lever", async () => {
 });
 ```
 
-- [ ] **Step 2: Lancer, voir échouer**.
+- [ ] **Step 2: Run, see it fail**.
 
-- [ ] **Step 3: Implémenter**
+- [ ] **Step 3: Implement**
 
-`src/rpc.ts` : `Rpc.define` avec les schemas JSON (objets, `additionalProperties: false`). `saveConfig` copie la config de la requête, compare `providers` à la valeur courante (refus `restart_required` avant écriture), appelle `checkTiers`, puis `writeConfigFile`, puis `store.replace`, puis `events.emit("changed", { at })`. `status` lit le journal de décisions (30 dernières lignes) et `ledger.snapshot()`. `routingActive` vaut `true` seulement si les paliers chargés passent `checkTiers` et sont au moins deux : `setup` calcule ce booléen une fois et le RPC le relit à chaque sauvegarde. `probeClassifier` appelle une question `decisions` triviale et chronomètre.
+`src/rpc.ts`: `Rpc.define` with the JSON schemas (objects, `additionalProperties: false`). `saveConfig` copies the request config, compares `providers` with the current value (refusal `restart_required` before writing), calls `checkTiers`, then `writeConfigFile`, then `store.replace`, then `events.emit("changed", { at })`. `status` reads the decision log (last 30 lines) and `ledger.snapshot()`. `routingActive` is `true` only if the loaded tiers pass `checkTiers` and there are at least two: `setup` computes this boolean once and the RPC re-reads it on every save. `probeClassifier` calls a trivial `decisions` question and times it.
 
-- [ ] **Step 4: Brancher dans `index.ts`**
+- [ ] **Step 4: Wire into `index.ts`**
 
-`setup` : `options` → `openConfigStore` → catalogue → `createRouter({ config: () => store.current(), ... })` → `ctx.rpc.register(TierRouterRpc, handlers)` → hooks. Si moins de 2 paliers utilisables : ne pas lever, journaliser, garder le RPC et le ledger.
+`setup`: `options` → `openConfigStore` → catalogue → `createRouter({ config: () => store.current(), ... })` → `ctx.rpc.register(TierRouterRpc, handlers)` → hooks. If fewer than 2 usable tiers: do not throw, log, keep the RPC and the ledger.
 
-- [ ] **Step 5: Vérifier** — `bun test`, puis `bunx tsc --noEmit`.
+- [ ] **Step 5: Verify** — `bun test`, then `bunx tsc --noEmit`.
 
 - [ ] **Step 6: Commit** — `git commit -m "feat: rpc for config, status and classifier probe"`
 
 ---
 
-### Task 4: Packaging GUI et build
+### Task 4: GUI packaging and build
 
 **Files:**
 - Modify: `package.json`, `tsconfig.json`
-- Create: `vite.config.ts`, `src/gui.tsx`, `test/dist.test.ts`, `.gitignore` (ajout `dist/*.map`)
+- Create: `vite.config.ts`, `src/gui.tsx`, `test/dist.test.ts`, `.gitignore` (add `dist/*.map`)
 
 **Interfaces:**
 - Produces: `exports["./gui-experimental"] = "./dist/gui-experimental.cjs"`
 
-- [ ] **Step 1: Écrire le test de fraîcheur**
+- [ ] **Step 1: Write the freshness test**
 
 ```ts
 test("le bundle GUI est plus récent que ses sources", () => {
@@ -268,112 +268,112 @@ test("le bundle GUI est plus récent que ses sources", () => {
 });
 ```
 
-- [ ] **Step 2: Lancer, voir échouer** — `dist/gui-experimental.cjs` absent.
+- [ ] **Step 2: Run, see it fail** — `dist/gui-experimental.cjs` absent.
 
-- [ ] **Step 3: Mettre en place le build**
+- [ ] **Step 3: Set up the build**
 
-`package.json` : `exports` (`.`, `./gui-experimental`, `./rpc`), scripts `build: "vite build"`, `check:dist: "bun test test/dist.test.ts"`, devDeps `vite`, `vite-plugin-solid`, `solid-js`, `vite/client` dans `tsconfig.types`, `jsx: "preserve"`, `jsxImportSource: "solid-js"`. `vite.config.ts` avec le preset `gui()` par défaut. `src/gui.tsx` minimal (page témoin, Task 5).
+`package.json`: `exports` (`.`, `./gui-experimental`, `./rpc`), scripts `build: "vite build"`, `check:dist: "bun test test/dist.test.ts"`, devDeps `vite`, `vite-plugin-solid`, `solid-js`, `vite/client` in `tsconfig.types`, `jsx: "preserve"`, `jsxImportSource: "solid-js"`. `vite.config.ts` with the default `gui()` preset. Minimal `src/gui.tsx` (witness page, Task 5).
 
-- [ ] **Step 4: Builder** — `bun install && bun run build`, vérifier `dist/gui-experimental.cjs` existe et que `bun test test/dist.test.ts` passe.
+- [ ] **Step 4: Build** — `bun install && bun run build`, check that `dist/gui-experimental.cjs` exists and that `bun test test/dist.test.ts` passes.
 
 - [ ] **Step 5: Commit** — `git commit -m "build: ship the gui bundle with the plugin"`
 
 ---
 
-### Task 5: Page témoin chargée dans Desktop et le web
+### Task 5: Witness page loaded in Desktop and the web
 
 **Files:**
 - Modify: `src/gui.tsx`
 - Create: `src/gui/definition.ts`
 
-- [ ] **Step 1: Écrire la page témoin**
+- [ ] **Step 1: Write the witness page**
 
 `Plugin.define({ i18n: { en: { title: "Tier Router" } }, setup(ctx) { ctx.add(SettingsPage, { id: "tier-router", icon: "server", get title() { return ctx.t("title") }, get entries() { return [{ id: "witness", title: ctx.t("title") }] }, render: () => <ui.SettingsLayout title={ctx.t("title")}><ui.SettingsSection><ui.SettingsRow id="witness" title="GUI loaded"><span>ok</span></ui.SettingsRow></ui.SettingsSection></ui.SettingsLayout> }) } })`.
 
-- [ ] **Step 2: Builder et recharger** — `bun run build`, puis vérifier que `opencode models` ne casse pas (le serveur charge toujours `index.ts` via `exports["."]`).
+- [ ] **Step 2: Build and reload** — `bun run build`, then check that `opencode models` does not break (the server always loads `index.ts` via `exports["."]`).
 
-- [ ] **Step 3: Vérifier dans le web (automatisé)**
+- [ ] **Step 3: Verify in the web (automated)**
 
-Lancer `opencode web --port 4599` en arrière-plan, ouvrir la page Settings avec l'outil navigateur (charger d'abord la skill `browser`), vérifier que la section « Tier Router » existe et affiche `ok`.
+Start `opencode web --port 4599` in the background, open the Settings page with the browser tool (load the `browser` skill first), check that the "Tier Router" section exists and displays `ok`.
 
-- [ ] **Step 4: Vérifier dans Desktop (manuel)**
+- [ ] **Step 4: Verify in Desktop (manual)**
 
-Demander à l'utilisateur d'ouvrir Settings et de confirmer la page. Si les GUI de plugins locaux ne chargent pas en web, consigner la limitation dans le README et poursuivre (l'écran reste valable sur Desktop).
+Ask the user to open Settings and confirm the page. If local plugin GUIs do not load in the web, record the limitation in the README and continue (the screen remains valid on Desktop).
 
 - [ ] **Step 5: Commit** — `git commit -m "feat: witness settings page for the gui"`
 
 ---
 
-### Task 6: Écran — état, mode, budget
+### Task 6: Screen — state, mode, budget
 
 **Files:**
 - Create: `src/gui/api.ts`, `src/gui/i18n.ts`, `src/gui/status.tsx`, `src/gui/budget.tsx`
 - Modify: `src/gui.tsx`
 
 **Interfaces:**
-- Produces: `useConfig(): { config(); status(); error(); save(patch); reset(); }` dans `api.ts` (signals + `ctx.client.rpc(TierRouterRpc)` + souscription à `changed`).
+- Produces: `useConfig(): { config(); status(); error(); save(patch); reset(); }` in `api.ts` (signals + `ctx.client.rpc(TierRouterRpc)` + subscription to `changed`).
 
-- [ ] **Step 1: Écrire `api.ts`**
+- [ ] **Step 1: Write `api.ts`**
 
-`createResource` initial sur `getConfig` et `status` ; `save` envoie le document complet ; `error()` expose les erreurs du tableau `errors` renvoyé. `api.ts` ne contient aucun JSX et aucune logique de validation.
+`createResource` initial on `getConfig` and `status`; `save` sends the complete document; `error()` exposes the errors from the returned `errors` array. `api.ts` contains no JSX and no validation logic.
 
-- [ ] **Step 2: Écrire l'écran**
+- [ ] **Step 2: Write the screen**
 
-Bloc état : `dernière décision` (palier, modèle, session, heure), dépense jour/mois, barres des 7 derniers jours calculées depuis `status.lastDecisions` ; bandeau si `fileErrors` ou `optionsIgnored`. Section Mode avec `ui.Select` (3 valeurs). Section Budget avec `ui.TextInput` numériques (vide = pas de plafond) et ratios. Pied : boutons **Enregistrer** (désactivé sans changement), **Réinitialiser aux défauts**.
+State block: `last decision` (tier, model, session, time), day/month spend, bars for the last 7 days computed from `status.lastDecisions`; banner if `fileErrors` or `optionsIgnored`. Mode section with `ui.Select` (3 values). Budget section with numeric `ui.TextInput`s (empty = no cap) and ratios. Footer: **Save** (disabled without changes), **Reset to defaults** buttons.
 
-- [ ] **Step 3: Vérifier manuellement en web** — modifier le mode en `shadow`, enregistrer, recharger : `~/.local/share/opencode/tier-router/config.json` contient `"mode": "shadow"`, et la page le relit.
+- [ ] **Step 3: Verify manually in the web** — change the mode to `shadow`, save, reload: `~/.local/share/opencode/tier-router/config.json` contains `"mode": "shadow"`, and the page re-reads it.
 
 - [ ] **Step 4: Commit** — `git commit -m "feat: settings screen for state, mode and budget"`
 
 ---
 
-### Task 7: Écran — table des paliers
+### Task 7: Screen — tier table
 
 **Files:**
 - Create: `src/gui/tiers.tsx`
 - Modify: `src/gui.tsx`, `src/gui/api.ts`
 
-- [ ] **Step 1: Écrire l'éditeur**
+- [ ] **Step 1: Write the editor**
 
-Liste de lignes : nom (`ui.TextInput`), modèle (`ui.Select` alimenté par `config.models`), variant (`ui.Select` limité aux `variants` du modèle, avec une option « aucun » quand la liste est vide), `usd` replié derrière un bouton « prix ». Boutons monter/descendre/supprimer, bouton ajouter. Avertissement visible sous 2 paliers ou si un nom est dupliqué.
+List of rows: name (`ui.TextInput`), model (`ui.Select` fed by `config.models`), variant (`ui.Select` limited to the model's `variants`, with a "none" option when the list is empty), `usd` collapsed behind a "price" button. Move up/down/delete buttons, add button. Warning visible under 2 tiers or if a name is duplicated.
 
-- [ ] **Step 2: Valider côté écran avant envoi**
+- [ ] **Step 2: Validate on the screen before sending**
 
-Chaque ligne produit un `Tier` ; l'écran bloque le bouton Enregistrer si un modèle est vide, si le variant ne fait pas partie des `variants` du modèle, ou si les noms sont dupliqués. Le serveur reste l'autorité (il revalide).
+Each row produces a `Tier`; the screen blocks the Save button if a model is empty, if the variant is not part of the model's `variants`, or if the names are duplicated. The server remains the authority (it revalidates).
 
-- [ ] **Step 3: Vérifier manuellement** — changer le variant du palier `quick` de `low` à `high`, enregistrer, vérifier le fichier puis une requête `opencode-go/auto` qui sert bien `glm-5.3-flash#high` (journal de décisions).
+- [ ] **Step 3: Verify manually** — change the variant of the `quick` tier from `low` to `high`, save, check the file then an `opencode-go/auto` request that serves `glm-5.3-flash#high` (decision log).
 
 - [ ] **Step 4: Commit** — `git commit -m "feat: tier table editor in settings"`
 
 ---
 
-### Task 8: Écran — classifieur, cache, avancé
+### Task 8: Screen — classifier, cache, advanced
 
 **Files:**
 - Create: `src/gui/advanced.tsx`
 - Modify: `src/gui.tsx`
 
-- [ ] **Step 1: Écrire les sections**
+- [ ] **Step 1: Write the sections**
 
-Classifieur : `ui.Select` des trois modèles connus + `ui.TextInput` libre, bouton **Tester** qui appelle `probeClassifier` et affiche latence ou erreur. Cache & descente : `minTokens`, `minTierDelta`, `maxPenaltyUsd`, `downgradeDelta`, `fallbackTier` (select des paliers). Avancé : `kindMinimumTier` (une ligne par nature de tâche) et `providers` en lecture seule avec la mention « redémarrage requis ».
+Classifier: `ui.Select` of the three known models + free `ui.TextInput`, **Test** button that calls `probeClassifier` and displays latency or error. Cache & downgrade: `minTokens`, `minTierDelta`, `maxPenaltyUsd`, `downgradeDelta`, `fallbackTier` (select of tiers). Advanced: `kindMinimumTier` (one row per task kind) and `providers` read-only with the mention "restart required".
 
-- [ ] **Step 2: Vérifier manuellement** — le bouton Tester rapporte une latence ; modifier `fallbackTier` puis vérifier une session `shadow` sans décision qui sert le nouvel palier.
+- [ ] **Step 2: Verify manually** — the Test button reports a latency; change `fallbackTier` then verify a `shadow` session without a decision that serves the new tier.
 
 - [ ] **Step 3: Commit** — `git commit -m "feat: classifier, cache and advanced settings"`
 
 ---
 
-### Task 9: Documentation et vérification finale
+### Task 9: Documentation and final verification
 
 **Files:**
-- Modify: `README.md`, `README.fr.md`, `docs/superpowers/specs/2026-11-29-gui-settings-design.md` (statut)
+- Modify: `README.md`, `README.fr.md`, `docs/superpowers/specs/2026-11-29-gui-settings-design.md` (status)
 
-- [ ] **Step 1: Mettre à jour les deux README**
+- [ ] **Step 1: Update both READMEs**
 
-Section « Configuration » : le fichier est la seule source, capture de l'emplacement (`Settings > Tier Router`), migration des options, `dist` committé, `bun run build` obligatoire après une modification de l'écran, limites (Desktop/web, API GUI expérimentale).
+"Configuration" section: the file is the only source, screenshot of the location (`Settings > Tier Router`), option migration, committed `dist`, `bun run build` mandatory after a change to the screen, limits (Desktop/web, experimental GUI API).
 
-- [ ] **Step 2: Vérifier de bout en bout**
+- [ ] **Step 2: Verify end to end**
 
-`bun test`, `bunx tsc --noEmit`, `bun run build`, `bun test test/dist.test.ts`, une requête `opencode-go/auto` réelle, et la page web ouverte.
+`bun test`, `bunx tsc --noEmit`, `bun run build`, `bun test test/dist.test.ts`, a real `opencode-go/auto` request, and the web page open.
 
 - [ ] **Step 3: Commit** — `git commit -m "docs: single-source configuration and the settings screen"`

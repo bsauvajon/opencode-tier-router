@@ -1,46 +1,46 @@
-# Étude de faisabilité — Cascade avec quality gate Jev
+# Feasibility study — Cascade with Jev quality gate
 
-> Statut : **phase 0 exécutée — GO sur les 3 expériences + escalade réelle** (§10).
-> SDK vérifié : `@opencode/plugin` 2.4.2. Banc d'essai : `/tmp/opencode/cascade-phase0/`
-> (serveur privé `--standalone`, isolé de la session courante).
-> Objectif : reproduire le pattern *Cascade* de GitHub HydraFusion/Copilot Fusion —
-> un palier bon marché draft, une gate de qualité juge la **sortie réelle**, escalade
-> vers un palier fort seulement si le draft échoue.
+> Status: **phase 0 executed — GO on the 3 experiments + real escalation** (§10).
+> Verified SDK: `@opencode/plugin` 2.4.2. Test bench: `/tmp/opencode/cascade-phase0/`
+> (private `--standalone` server, isolated from the current session).
+> Goal: reproduce GitHub HydraFusion/Copilot Fusion's *Cascade* pattern —
+> a cheap draft tier, a quality gate judges the **actual output**, escalation
+> to a strong tier only if the draft fails.
 
 ## 1. Verdict
 
-**Faisable et validé empiriquement.** L'interception HTTP native permet le chemin
-complet draft → gate Jev → escalade, sans réécriture d'authentification ni provider
-custom. Les trois conditions de la phase 0 sont levées (§10) :
+**Feasible and empirically validated.** Native HTTP interception allows the full
+draft → Jev gate → escalation path, without authentication rewriting or a custom
+provider. The three phase 0 conditions are cleared (§10):
 
-1. ✅ opencode-go parle HTTP (`/inference/go/openai/v1/chat/completions`), pas WebSocket.
-2. ✅ Le remplacement de `event.response` est accepté bout-en-bout (écho **et** escalade réelle).
-3. ✅ Jev juge une sortie : **97 % de précision, 0 faux acceptés / 20** au seuil 0.5, p95 310 ms, coût 0.
+1. ✅ opencode-go speaks HTTP (`/inference/go/openai/v1/chat/completions`), not WebSocket.
+2. ✅ Replacing `event.response` is accepted end to end (echo **and** real escalation).
+3. ✅ Jev judges an output: **97% accuracy, 0 false accepts / 20** at threshold 0.5, p95 310 ms, cost 0.
 
-## 2. Preuves API (SDK 2.4.2, `dist/promise/session.d.ts`)
+## 2. API evidence (SDK 2.4.2, `dist/promise/session.d.ts`)
 
-| Fait | Conséquence |
+| Fact | Consequence |
 | --- | --- |
-| `SessionHttpResponse` porte `request: Request` (readonly) **et** `response: Response` (mutable) | Au moment de la réponse, on a la requête originale (URL, headers auth, body) ET la réponse draft. L'escalade = un fetch plugin-side qui rejoue la requête en changeant le modèle. Pas besoin de capturer la requête en amont. |
-| `SessionHttpRequest.request` est un `Request` Web standard, mutable | Clonable (`request.clone()`), body one-shot → cloner avant lecture. |
-| Hooks async (`Promise<void> \| void`), exécutés avant consommation du stream | On peut bufferiser le draft, appeler Jev, fetcher le fort, puis rendre la réponse finale. |
-| `context` (boucle agent) n'a **pas** de champ `result` ; seuls `compaction` et `title` en ont un | Impossible de court-circuiter la boucle agent pour fournir une réponse toute faite. L'interception HTTP est le seul point d'entrée transparent. |
-| `retry` : `model` readonly | L'escalade ne peut pas passer par le mécanisme de retry natif. |
-| `experimental.model.resolve` : échange de modèle intra-provider, avant construction | Conservé pour le choix du palier draft (routeur actuel). |
-| Hooks WS séparés (`experimental.ws.*`), les hooks HTTP ne voient pas le trafic WS | Risque protocole : à vérifier pour opencode-go. Indice favorable : l'API catalogue est `https://opencode.ai/inference/go/v1/models` (REST OpenAI-compatible). |
-| `ctx.experimental.generate.decisions` : input `text/json/file` + questions `choice/score/predicate` libres | La gate Jev s'exprime nativement : prédicat « ce draft résout-il la tâche ? » + score + confiance. Déjà intégré (`src/jev.ts`), coût 0 plan Go (`billing_source: go-plus`). |
-| `ctx.experimental.generate.text` : génération sans session, sans outils | Juge de repli possible, ou draft pour tâches textuelles autonomes. |
+| `SessionHttpResponse` carries `request: Request` (readonly) **and** `response: Response` (mutable) | At response time, we have the original request (URL, auth headers, body) AND the draft response. Escalation = a plugin-side fetch that replays the request while changing the model. No need to capture the request upstream. |
+| `SessionHttpRequest.request` is a standard web `Request`, mutable | Cloneable (`request.clone()`), one-shot body → clone before reading. |
+| Async hooks (`Promise<void> \| void`), run before the stream is consumed | We can buffer the draft, call Jev, fetch the strong tier, then serve the final response. |
+| `context` (agent loop) has **no** `result` field; only `compaction` and `title` have one | Impossible to short-circuit the agent loop to provide a ready-made response. HTTP interception is the only transparent entry point. |
+| `retry`: `model` readonly | Escalation cannot go through the native retry mechanism. |
+| `experimental.model.resolve`: intra-provider model swap, before construction | Kept for choosing the draft tier (current router). |
+| Separate WS hooks (`experimental.ws.*`), HTTP hooks do not see WS traffic | Protocol risk: to be checked for opencode-go. Favorable clue: the catalogue API is `https://opencode.ai/inference/go/v1/models` (OpenAI-compatible REST). |
+| `ctx.experimental.generate.decisions`: input `text/json/file` + free `choice/score/predicate` questions | The Jev gate is expressed natively: predicate "does this draft solve the task?" + score + confidence. Already integrated (`src/jev.ts`), cost 0 on the Go plan (`billing_source: go-plus`). |
+| `ctx.experimental.generate.text`: generation without session, without tools | Possible fallback judge, or draft for standalone textual tasks. |
 
-## 3. Options d'intégration comparées
+## 3. Compared integration options
 
-| Option | Mécanisme | Verdict |
+| Option | Mechanism | Verdict |
 | --- | --- | --- |
-| **A. Hooks HTTP** (`http.response`) | Le draft part nativement (auth, retry, comptabilité OpenCode). Le plugin bufferise la réponse, gate via Jev, et si échec rejoue la requête vers le palier fort et remplace `event.response`. | **Recommandée.** Transparente, un seul fetch plugin-side (l'escalade), réutilise l'auth native. |
-| B. Sessions enfants | `session.create`/`fork` + `prompt` + `wait`, gate, puis `synthetic` dans la session principale. | Rejetée pour le mode auto : le hook `prompt` ne peut pas annuler l'admission → la boucle principale tourne quand même (double travail) ; pas de merge de fork ; l'historique est pollué. Adaptée à une commande `/cascade` explicite, pas au routage transparent. |
-| C. Outil `cascade` | Un tool registrado fait draft→gate→escalade via `generate.text`, l'agent l'appelle. | Partielle : `generate.text` n'a pas d'outils → seulement les tâches textuelles autonomes (explain, plan, review). Dépend du bon vouloir du modèle. Peut être un complément, pas le cœur. |
-| D. Provider custom (`provider.transform`) | Provider AI-SDK avec fetch interne draft→gate→escalade. | Dominée par A : réintroduit la complexité auth/connexion que la v1 a explicitement évitée, plus de code, même résultat. |
+| **A. HTTP hooks** (`http.response`) | The draft goes out natively (auth, retry, OpenCode accounting). The plugin buffers the response, gates via Jev, and on failure replays the request to the strong tier and replaces `event.response`. | **Recommended.** Transparent, a single plugin-side fetch (the escalation), reuses native auth. |
+| B. Child sessions | `session.create`/`fork` + `prompt` + `wait`, gate, then `synthetic` in the main session. | Rejected for auto mode: the `prompt` hook cannot cancel admission → the main loop runs anyway (double work); no fork merge; the history is polluted. Suited to an explicit `/cascade` command, not to transparent routing. |
+| C. `cascade` tool | A registered tool does draft→gate→escalation via `generate.text`, the agent calls it. | Partial: `generate.text` has no tools → only standalone textual tasks (explain, plan, review). Depends on the model's goodwill. Can be a complement, not the core. |
+| D. Custom provider (`provider.transform`) | AI-SDK provider with an internal draft→gate→escalation fetch. | Dominated by A: reintroduces the auth/connection complexity that v1 explicitly avoided, more code, same result. |
 
-## 4. Architecture de référence (option A)
+## 4. Reference architecture (option A)
 
 ```
 resolve hook (existant)          → choisit le palier draft (bon marché)
@@ -56,108 +56,107 @@ http.response (kind=primary, session routée, étape éligible)
      (OpenCode ne voit que la réponse finale rendue)
 ```
 
-**Périmètre de gate recommandé (v1) : la première étape primaire de chaque tour
-utilisateur** — gate « approche » avant tout effet de bord (aucun outil n'a encore
-tourné). Si échec, le tour entier monte au palier fort (stickiness existante).
-C'est l'économie de Fusion : une gate par tour, le fort ne paie que les tours ratés.
-Variante complémentaire : gate sur les étapes à texte final (sans tool calls),
-détectables après buffering. Les étapes intermédiaires à tool calls ne sont pas
-gatées (latence). Limite honnête : pour l'implémentation multi-étapes, la gate juge
-l'approche initiale, pas le résultat final — la gate « résultat de tour complet »
-est une phase ultérieure.
+**Recommended gate scope (v1): the first primary step of each user turn**
+— "approach" gate before any side effect (no tool has run yet). On failure, the
+whole turn moves up to the strong tier (existing stickiness). This is Fusion's
+economy: one gate per turn, the strong model only pays for failed turns.
+Complementary variant: gate on final-text steps (without tool calls), detectable
+after buffering. Intermediate steps with tool calls are not gated (latency).
+Honest limit: for multi-step implementation, the gate judges the initial
+approach, not the final result — the "full-turn result" gate is a later phase.
 
-**Comptabilité — le piège principal.** En cas d'escalade, OpenCode comptabilise la
-réponse forte mais `session.step.started` a annoncé le modèle draft. Le plugin doit :
-- parser l'`usage` du SSE draft bufferisé et l'enregistrer dans son ledger (coût caché) ;
-- corriger le prix utilisé par `estimateStepCost` pour ce pas (modèle réellement servi) ;
-- journaliser `source: "cascade-escalade"` avec les deux modèles et les tokens des deux passes.
-Le budget soft/hard existant doit intégrer le coût des drafts dès l'estimation du prochain appel.
+**Accounting — the main trap.** On escalation, OpenCode accounts for the strong
+response but `session.step.started` announced the draft model. The plugin must:
+- parse the `usage` of the buffered draft SSE and record it in its ledger (hidden cost);
+- correct the price used by `estimateStepCost` for that step (model actually served);
+- log `source: "cascade-escalade"` with both models and the tokens of both passes.
+The existing soft/hard budget must include the cost of drafts from the next-call estimate onwards.
 
-**Cache.** Draft et fort ont des caches distincts : l'escalade paie l'input plein prix
-côté fort. La garde de cache existante s'applique au changement de palier ; la gate
-ne doit pas escalader pour un gain marginal (réutiliser `cache.maxPenaltyUsd` comme
-seuil d'économie minimale, ou un seuil de confiance asymétrique).
+**Cache.** Draft and strong have distinct caches: escalation pays full-price input
+on the strong side. The existing cache guard applies to tier changes; the gate
+must not escalate for a marginal gain (reuse `cache.maxPenaltyUsd` as the
+minimum-saving threshold, or an asymmetric confidence threshold).
 
-## 5. Risques et mitigations
+## 5. Risks and mitigations
 
-| Risque | Gravité | Mitigation |
+| Risk | Severity | Mitigation |
 | --- | --- | --- |
-| opencode-go en WebSocket → hooks HTTP aveugles | Bloquant | Phase 0 exp. 1. Si WS : hooks `experimental.ws.receive` (frames, plus complexe) ou provider custom, ou demande amont. |
-| Jev mauvais juge (fine-tuné routage, pas critique) | Élevé | Phase 0 exp. 3 : calibration sur ~30-50 cas (bons/mauvais drafts). Faux-acceptés coûtent en qualité, faux-rejets en $ → seuil asymétrique. Repli : juge glm-5.3-flash (~0,001 $/gate). |
-| Latence : plus de streaming sur les étapes gatées (buffering obligatoire) | Élevé (UX) | Gate limitée à 1 étape/tour ; notifications de progression (RPC/events GUI, ou `synthetic` en dernier recours) ; timeout gate dur ; fail-open. |
-| Interruption utilisateur pendant gate/escalade → fetch orphelin | Moyen | `SessionHttpResponse` n'expose pas de signal. AbortController par session, abort sur événement d'interruption (`event.subscribe`), à câbler en phase 2. |
-| Comptabilité double passe (cf. §4) | Moyen | Ledger plugin + correction du modèle servi ; tests unitaires sur le parsing SSE usage. |
-| Encodage du variant sur le fil inconnu (`#high` → quel champ du body ?) | Moyen | Phase 0 exp. 2 : inspecter une requête réelle clonée. |
-| Hooks expérimentaux (`http.*` stables dans le SDK mais `experimental.*` mouvants) | Accepté | Déjà assumé par la v1 ; journaliser l'erreur et laisser passer la requête (fail-open). |
-| Limite de taille d'input `decisions` (draft long) | Faible | Tronquer le draft à N chars pour la gate (la gate juge la substance, pas chaque ligne) ; mesurer en phase 0. |
+| opencode-go over WebSocket → blind HTTP hooks | Blocking | Phase 0 exp. 1. If WS: `experimental.ws.receive` hooks (frames, more complex) or custom provider, or upstream request. |
+| Jev a bad judge (fine-tuned for routing, not for critique) | High | Phase 0 exp. 3: calibration on ~30-50 cases (good/bad drafts). False accepts cost in quality, false rejects in $ → asymmetric threshold. Fallback: glm-5.3-flash judge (~$0.001/gate). |
+| Latency: no more streaming on gated steps (buffering mandatory) | High (UX) | Gate limited to 1 step/turn; progress notifications (RPC/events GUI, or `synthetic` as a last resort); hard gate timeout; fail-open. |
+| User interruption during gate/escalation → orphaned fetch | Medium | `SessionHttpResponse` exposes no signal. Per-session AbortController, abort on interruption event (`event.subscribe`), to be wired in phase 2. |
+| Double-pass accounting (cf. §4) | Medium | Plugin ledger + correction of the served model; unit tests on SSE usage parsing. |
+| Encoding of the variant on the wire unknown (`#high` → which body field?) | Medium | Phase 0 exp. 2: inspect a real cloned request. |
+| Experimental hooks (`http.*` stable in the SDK but `experimental.*` moving) | Accepted | Already assumed by v1; log the error and let the request through (fail-open). |
+| `decisions` input size limit (long draft) | Low | Truncate the draft to N chars for the gate (the gate judges the substance, not every line); measure in phase 0. |
 
-## 6. Phase 0 — expériences go/no-go (~1 jour)
+## 6. Phase 0 — go/no-go experiments (~1 day)
 
-1. **Protocole & écho** : poser `http.request`/`http.response` sur opencode-go,
-   vérifier qu'ils fires sur `kind=primary`, cloner une requête, remplacer la réponse
-   par elle-même replayée → la session doit se comporter normalement. Confirme HTTP
-   + remplacement + rejouabilité du body.
-2. **Forme de la requête** : dump (métadonnées seules, pas de contenu prompt dans les
-   logs durables) de l'URL, des headers (auth présente ?), du body : encodage modèle
-   + variant, format SSE. Vérifie que le fetch d'escalade peut réutiliser la requête.
-3. **Calibration Jev-juge** : jeu de ~30-50 (tâche, draft bon/mauvais), questions
-   predicate+score via `decisions`, mesurer taux de faux acceptés/rejets et latence
-   p50/p95. Coût 0. Critère go : précision ≥ ~80 % et p95 < ~1 s, sinon juge de repli.
+1. **Protocol & echo**: install `http.request`/`http.response` on opencode-go,
+   check that they fire on `kind=primary`, clone a request, replace the response
+   with itself replayed → the session must behave normally. Confirms HTTP
+   + replacement + body replayability.
+2. **Request shape**: dump (metadata only, no prompt content in durable logs) the
+   URL, the headers (auth present?), the body: model encoding + variant, SSE
+   format. Verifies that the escalation fetch can reuse the request.
+3. **Jev-judge calibration**: set of ~30-50 (task, good/bad draft), predicate+score
+   questions via `decisions`, measure false accept/reject rates and p50/p95
+   latency. Cost 0. Go criterion: accuracy ≥ ~80% and p95 < ~1 s, otherwise fallback judge.
 
-## 7. Modèle coût / latence
+## 7. Cost / latency model
 
-Par tour gaté : `E[coût] = C_draft + C_gate(≈0) + P(échec) × C_fort`.
-Avec P(échec) ≈ 0,25 et un rapport de prix fort/cheap de 10-30×, l'économie vs
-« toujours fort » ≈ 60-75 % sur les tours gatés — l'ordre de grandeur des −67 %
-annoncés par Fusion (TerminalBench). Latence : passe = T_draft + T_gate (~0,5-1 s) ;
-échec = T_draft + T_gate + T_fort (silence UX à couvrir, cf. risques).
-**Nuance plan Go** : coût facturé 0 (abonnement) — le gain réel est la pression sur
-les quotas/rate-limits des modèles forts et le budget estimé, pas une facture.
+Per gated turn: `E[cost] = C_draft + C_gate(≈0) + P(failure) × C_strong`.
+With P(failure) ≈ 0.25 and a strong/cheap price ratio of 10-30×, the saving vs
+"always strong" ≈ 60-75% on gated turns — the order of magnitude of the −67%
+announced by Fusion (TerminalBench). Latency: pass = T_draft + T_gate (~0.5-1 s);
+failure = T_draft + T_gate + T_strong (UX silence to cover, cf. risks).
+**Go plan nuance**: billed cost 0 (subscription) — the real gain is pressure on
+strong models' quotas/rate limits and the estimated budget, not an invoice.
 
-## 8. Effort et phasing
+## 8. Effort and phasing
 
-| Phase | Contenu | Estimation |
+| Phase | Content | Estimate |
 | --- | --- | --- |
-| 0 | 3 expériences ci-dessus, go/no-go | ~1 j |
-| 1 (MVP) | Moteur cascade (buffering, gate, fetch escalade, replay), comptabilité double passe, mode `shadow-cascade` (journalise sans appliquer), clés de config, journal étendu, tests | ~3-5 j |
-| 2 | Interruption/abort, retry/fallback internes, interaction garde de cache, progression UX, page GUI, harnais d'éval qualité (comparer routé vs fort fixe) | ~2-3 j |
+| 0 | the 3 experiments above, go/no-go | ~1 d |
+| 1 (MVP) | Cascade engine (buffering, gate, escalation fetch, replay), double-pass accounting, `shadow-cascade` mode (logs without applying), config keys, extended log, tests | ~3-5 d |
+| 2 | Interruption/abort, internal retry/fallback, cache guard interaction, UX progress, GUI page, quality eval harness (compare routed vs fixed strong) | ~2-3 d |
 
-Le mode shadow existant est le banc d'essai naturel : on journalise les décisions de
-gate sans les appliquer, on mesure P(échec) réel et la précision avant d'activer.
+The existing shadow mode is the natural test bench: we log gate decisions without
+applying them, we measure the real P(failure) and the accuracy before enabling.
 
-## 9. Questions ouvertes
+## 9. Open questions
 
-- Encodage exact du variant sur le fil opencode-go (exp. 2).
-- Taille max d'input `decisions` et fenêtre de contexte de Jev (exp. 3).
-- Hooks HTTP : position exacte dans la chaîne auth/retry (l'auth est-elle déjà dans
-  `event.request.headers` ?) — exp. 1/2.
-- Gate « approche » (première étape) vs « réponse » (texte final) : laquelle calibrer
-  en premier ? Recommandation : approche, plus proche de l'économie Fusion.
-- Faut-il une gate par tour ou par étape ? v1 : par tour (latence).
+- Exact encoding of the variant on the opencode-go wire (exp. 2).
+- Max `decisions` input size and Jev's context window (exp. 3).
+- HTTP hooks: exact position in the auth/retry chain (is auth already in
+  `event.request.headers`?) — exp. 1/2.
+- "Approach" gate (first step) vs "response" gate (final text): which to calibrate
+  first? Recommendation: approach, closer to Fusion's economy.
+- Should there be one gate per turn or per step? v1: per turn (latency).
 
-## 10. Résultats phase 0 (exécutée — GO)
+## 10. Phase 0 results (executed — GO)
 
-Banc : `/tmp/opencode/cascade-phase0/`, plugin de test posant `http.request`/`http.response`
-(scopés `opencode-go`) + runner de calibration, lancé via `opencode run --standalone`.
-Aucun impact sur la session courante (serveur privé, autre location).
+Bench: `/tmp/opencode/cascade-phase0/`, test plugin installing `http.request`/`http.response`
+(scoped to `opencode-go`) + calibration runner, launched via `opencode run --standalone`.
+No impact on the current session (private server, different location).
 
-### Faits validés
+### Validated facts
 
-| # | Fait | Preuve |
+| # | Fact | Evidence |
 | --- | --- | --- |
-| 1 | opencode-go = **HTTP**, pas WS | primary → `https://opencode.ai/inference/go/openai/v1/chat/completions` ; hooks HTTP fired. |
-| 2 | Protocole **hétérogène selon kind** | primary = chat/completions ; `title` = `/v1/responses` (modèle `gpt-6-luna`). La cascade ne cible que `primary`. |
-| 3 | Auth réutilisable | header `authorization` présent dans `event.request` ; fetch plugin-side → **200**, pas de 402. |
-| 4 | **Body relisible à la réponse** | `event.request.clone().text()` réussit dans `http.response` → l'escalade réutilise `event.request` directement, pas besoin de capture amont. |
-| 5 | Encodage variant = **`reasoning_effort`** top-level | `glm-5.3-flash#max` → body `reasoning_effort:"max"`, model id inchangé. Variant `default` → champ absent. Escalade = swap `body.model` + `body.reasoning_effort`, supprimer `content-length`. |
-| 6 | **Remplacement de réponse accepté** | mode écho (bytes identiques) → session OK ; mode escalade (SSE d'un autre modèle) → session OK, tokens comptés, exit 0. |
-| 7 | Usage dans le **dernier chunk SSE** | `stream_options.include_usage:true` ; bloc `opencode` : `billing_source`, `list_cost`, `allowance`, `tokens` (input/output/reasoning/cache_read/cache_write). Parsable pour comptabilité du draft caché. |
-| 8 | **Escalade réelle bout-en-bout** | draft deepseek → fetch qwen4-max#high → 200 en 2877 ms, stream model `qwen4-max`, `cache_read` 1920→256 (miss cache cross-modèle confirmé). |
-| 9 | **Jev juge** (40 drafts courts, 20 bons / 20 mauvais) | prédicat `sufficient` : good médiane 0.85, bad médiane 0.06. **Seuil 0.5 → accuracy 0.97, faux acceptés 0/20, faux rejetés 1/20.** Latence p50 208 / p95 310 / max 343 ms, 0 dépassement 900 ms. Coût 0. Input ~48k chars accepté sans erreur. |
+| 1 | opencode-go = **HTTP**, not WS | primary → `https://opencode.ai/inference/go/openai/v1/chat/completions`; HTTP hooks fired. |
+| 2 | **Heterogeneous protocol depending on kind** | primary = chat/completions; `title` = `/v1/responses` (`gpt-6-luna` model). Cascade only targets `primary`. |
+| 3 | Reusable auth | `authorization` header present in `event.request`; plugin-side fetch → **200**, no 402. |
+| 4 | **Body re-readable at response time** | `event.request.clone().text()` succeeds in `http.response` → escalation reuses `event.request` directly, no upstream capture needed. |
+| 5 | Variant encoding = top-level **`reasoning_effort`** | `glm-5.3-flash#max` → body `reasoning_effort:"max"`, model id unchanged. `default` variant → field absent. Escalation = swap `body.model` + `body.reasoning_effort`, remove `content-length`. |
+| 6 | **Response replacement accepted** | echo mode (identical bytes) → session OK; escalation mode (another model's SSE) → session OK, tokens counted, exit 0. |
+| 7 | Usage in the **last SSE chunk** | `stream_options.include_usage:true`; `opencode` block: `billing_source`, `list_cost`, `allowance`, `tokens` (input/output/reasoning/cache_read/cache_write). Parsable for hidden draft accounting. |
+| 8 | **Real end-to-end escalation** | deepseek draft → qwen4-max#high fetch → 200 in 2877 ms, stream model `qwen4-max`, `cache_read` 1920→256 (cross-model cache miss confirmed). |
+| 9 | **Jev judges** (40 short drafts, 20 good / 20 bad) | `sufficient` predicate: good median 0.85, bad median 0.06. **Threshold 0.5 → accuracy 0.97, false accepts 0/20, false rejects 1/20.** Latency p50 208 / p95 310 / max 343 ms, 0 exceeded beyond 900 ms. Cost 0. ~48k chars input accepted without error. |
 
-### Recette de gate (correction importante)
+### Gate recipe (important correction)
 
-Le prédicat `decisions` renvoie **`probability`**, PAS `choice`. La gate doit seuiller :
+The `decisions` predicate returns **`probability`**, NOT `choice`. The gate must threshold:
 
 ```
 réponse = decisions(model jev, input=[TASK, DRAFT], questions=[predicate "sufficient", score "quality"])
@@ -165,38 +164,37 @@ p = answers.find(name=="sufficient").probability
 accepté = p >= 0.5      // 0.5 = qualité-safe (0 faux acceptés) ; plus bas = moins d'escalades mais plus de faux acceptés
 ```
 
-Seuils mesurés (prédicat) : 0.3 → acc 0.95 / FA 2 ; **0.5 → acc 0.97 / FA 0 / FR 1** ; 0.7 → acc 0.90 / FA 0 / FR 4 ; 0.9 → acc 0.57.
-Le score `quality` (échelle 0-3) est moins discriminant (acc 0.93 au mieux) ; le prédicat suffit.
-Recommandation : **prédicat seuil 0.5**, ajustable par `kind` (les `plan` sont jugés plus sévèrement : plan-good-1 à 0.33 → faux rejet).
+Measured thresholds (predicate): 0.3 → acc 0.95 / FA 2; **0.5 → acc 0.97 / FA 0 / FR 1**; 0.7 → acc 0.90 / FA 0 / FR 4; 0.9 → acc 0.57.
+The `quality` score (0-3 scale) is less discriminating (acc 0.93 at best); the predicate is enough.
+Recommendation: **threshold-0.5 predicate**, adjustable by `kind` (`plan` are judged more harshly: plan-good-1 at 0.33 → false reject).
 
-### Corrections d'architecture apportées par la phase 0
+### Architecture corrections brought by phase 0
 
-- **Pas de Map de capture** : `event.request` est relisible à la réponse (fait 4). Le corrélateur par sessionID du banc collisionnait title/primary ; en production, utiliser `event.request` directement.
-- **Gate = seuil sur `probability`**, pas lecture de `choice` (bug de parsing du banc corrigé dans l'analyse).
-- **Comptabilité** : les données sont disponibles (usage draft dans le SSE bufferisé, usage fort dans le SSE d'escalade). En escalade, OpenCode compte le fort mais `step.started` annonce le draft → le plugin corrige le prix du pas et enregistre les tokens du draft.
-- **Cache** : l'escalade cross-modèle perd le cache (fait 8) → la garde de cache / seuil d'économie minimale reste pertinente.
+- **No capture Map**: `event.request` is re-readable at response time (fact 4). The bench's sessionID correlator collided title/primary; in production, use `event.request` directly.
+- **Gate = threshold on `probability`**, not reading `choice` (bench parsing bug fixed in the analysis).
+- **Accounting**: the data is available (draft usage in the buffered SSE, strong usage in the escalation SSE). On escalation, OpenCode counts the strong one but `step.started` announces the draft → the plugin corrects the step price and records the draft tokens.
+- **Cache**: cross-model escalation loses the cache (fact 8) → the cache guard / minimum-saving threshold remains relevant.
 
-### Risques restants (raffinés)
+### Remaining risks (refined)
 
-| Risque | Statut phase 0 |
+| Risk | Phase 0 status |
 | --- | --- |
-| Protocole WS | **Levé** (HTTP confirmé). |
-| Jev mauvais juge | **Levé sur drafts courts** (97 %, 0 FA). Reste à calibrer sur étapes agentiques à tool calls (périmètre « gate approche »). |
-| Latence / streaming | **Confirmé** : buffering obligatoire (écho et escalade bufferisent). Gate ~0.2-0.3 s ; escalade ~2.9 s sur l'exemple. UX à couvrir. |
-| Interruption pendant gate/escalade | **Non testé** (phase 2). Fenêtre réelle : fetch escalade 2.9 s → fetch orphelin si interrupt. AbortController par session requis. |
-| Comptabilité double passe | Données confirmées disponibles ; implémentation phase 1. |
-| Taille input decisions | **Levée** (~48k chars OK). |
+| WS protocol | **Cleared** (HTTP confirmed). |
+| Jev a bad judge | **Cleared on short drafts** (97%, 0 FA). Still to calibrate on agentic steps with tool calls ("approach gate" scope). |
+| Latency / streaming | **Confirmed**: buffering mandatory (echo and escalation buffer). Gate ~0.2-0.3 s; escalation ~2.9 s in the example. UX to cover. |
+| Interruption during gate/escalation | **Not tested** (phase 2). Real window: escalation fetch 2.9 s → orphaned fetch if interrupt. Per-session AbortController required. |
+| Double-pass accounting | Data confirmed available; phase 1 implementation. |
+| decisions input size | **Cleared** (~48k chars OK). |
 
-### Limites honnêtes de la calibration
+### Honest limits of the calibration
 
-- 40 drafts **courts, autonomes, textuels/code** (explain, plan, review, implement, debug, refactor). Représentatif du périmètre « gate réponse / approche textuelle », **pas** des étapes agentiques riches en tool calls. Une calibration complémentaire sur premières étapes réelles (avec tool calls) est nécessaire avant d'activer la gate « approche » en production.
-- Le probe long (~48k chars) était du remplissage étiqueté « good » à tort ; Jev l'a jugé « failing » (correct sur le fond). Il valide la **tenue en taille**, pas la qualité sur longs drafts réels.
-- Artefact harness : le modèle fort a émis un tag `<dcp-message-id>` dans la sortie de test (contexte injecté) — sans rapport avec la cascade.
+- 40 **short, standalone, textual/code** drafts (explain, plan, review, implement, debug, refactor). Representative of the "response / textual approach gate" scope, **not** of agentic steps rich in tool calls. A complementary calibration on real first steps (with tool calls) is necessary before enabling the "approach" gate in production.
+- The long probe (~48k chars) was padding wrongly labelled "good"; Jev judged it "failing" (correct on the substance). It validates **size handling**, not quality on long real drafts.
+- Harness artifact: the strong model emitted a `<dcp-message-id>` tag in the test output (injected context) — unrelated to the cascade.
 
 ### Go/no-go
 
-**GO pour la phase 1 (MVP).** Les trois conditions sont levées et le chemin complet
-draft → gate → escalade est prouvé sur serveur privé. Prochaine étape recommandée :
-MVP en mode `shadow-cascade` (journalise les décisions de gate sans appliquer), puis
-activation progressive avec le seuil 0.5 et la comptabilité double passe.
-
+**GO for phase 1 (MVP).** The three conditions are cleared and the full path
+draft → gate → escalation is proven on a private server. Recommended next step:
+MVP in `shadow-cascade` mode (logs gate decisions without applying them), then
+progressive activation with the 0.5 threshold and double-pass accounting.

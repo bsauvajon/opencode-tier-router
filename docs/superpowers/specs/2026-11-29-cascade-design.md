@@ -1,215 +1,215 @@
-# Design — Cascade avec quality gate Jev (`opencode-tier-router`)
+# Design — Cascade with Jev quality gate (`opencode-tier-router`)
 
 Date: 2026-11-29
 Status: in progress
 Requested by: Brice
-Faisabilité : `docs/faisabilite-cascade.md` §10 — phase 0 GO (HTTP confirmé, remplacement de réponse validé, escalade réelle 200, Jev juge 97 % / 0 faux acceptés au seuil 0.5, p95 310 ms, coût 0).
+Feasibility: `docs/faisabilite-cascade.md` §10 — phase 0 GO (HTTP confirmed, response replacement validated, real escalation 200, Jev judges 97% / 0 false accepts at threshold 0.5, p95 310 ms, cost 0).
 
 ## Problem
 
-Le routeur v1 choisit un palier *a priori* (avant exécution) sur avis de Jev. Il ne
-juge jamais la **sortie réelle** : un draft insuffisant produit par un palier bas est
-servi tel quel, sans escalade. C'est l'écart fondamental avec le pattern *Cascade* de
-GitHub HydraFusion/Copilot Fusion, où une gate de qualité n'escalade vers un modèle
-fort que si le draft échoue — ce qui produit l'essentiel de l'économie (−67 % annoncé).
+The v1 router chooses a tier *a priori* (before execution) on Jev's advice. It never
+judges the **actual output**: an insufficient draft produced by a low tier is
+served as is, without escalation. This is the fundamental gap with the *Cascade*
+pattern of GitHub HydraFusion/Copilot Fusion, where a quality gate escalates to a
+strong model only if the draft fails — which produces most of the saving (−67% announced).
 
 ## Solution
 
-Après livraison, pour les sessions `auto`, le plugin laisse le palier draft produire
-sa réponse, **juge cette réponse avec Jev** (coût 0), et ne rejoue la requête vers un
-palier fort que si le jugement est insuffisant. Le tout est transparent : même
-provider, même auth, la session ne voit qu'une réponse finale. Un mode `shadow`
-journalise les décisions de gate sans les appliquer, pour mesurer avant d'activer.
+After delivery, for `auto` sessions, the plugin lets the draft tier produce
+its response, **judges that response with Jev** (cost 0), and replays the request against a
+strong tier only if the judgment is insufficient. Everything is transparent: same
+provider, same auth, the session sees only a final response. A `shadow` mode
+logs gate decisions without applying them, to measure before enabling.
 
-Périmètre MVP : **étapes à texte final** (réponses sans tool calls) — le périmètre
-validé par la calibration. Les étapes intermédiaires à tool calls ne sont pas gatées.
+MVP scope: **final-text steps** (responses without tool calls) — the scope
+validated by the calibration. Intermediate steps with tool calls are not gated.
 
 ## Scope
 
-- Nouveau module `src/cascade.ts` + hook `http.response` (scopé provider, `kind=primary`).
-- Gate Jev via `ctx.experimental.generate.decisions` : prédicat `sufficient`, seuil sur
-  `probability` (défaut 0.5). Input : tâche (dernier prompt utilisateur) + **draft complet**.
-- Escalade : fetch plugin-side réutilisant `event.request` (auth native), swap
-  `body.model` + `body.reasoning_effort` vers `cascade.targetTier` (défaut `pro`),
-  suppression `content-length`, remplacement de `event.response`.
-- Garde de capacité sur la cible (contexte / sortie max).
-- Comptabilité double passe : tokens du draft caché enregistrés au ledger, prix du pas
-  corrigé vers le modèle réellement servi.
-- Modes `cascade.mode : off | shadow | auto` (défaut `off`).
-- Journal `decisions.jsonl` étendu (métadonnées seules) + clés de config validées.
-- Tests unitaires `bun test` + smoke `--standalone`.
+- New `src/cascade.ts` module + `http.response` hook (scoped provider, `kind=primary`).
+- Jev gate via `ctx.experimental.generate.decisions`: `sufficient` predicate, threshold on
+  `probability` (default 0.5). Input: task (last user prompt) + **full draft**.
+- Escalation: plugin-side fetch reusing `event.request` (native auth), swap
+  `body.model` + `body.reasoning_effort` to `cascade.targetTier` (default `pro`),
+  removing `content-length`, replacing `event.response`.
+- Capacity guard on the target (context / max output).
+- Two-pass accounting: hidden draft tokens recorded in the ledger, step price
+  corrected towards the model actually served.
+- Modes `cascade.mode : off | shadow | auto` (default `off`).
+- Extended `decisions.jsonl` log (metadata only) + validated config keys.
+- Unit tests `bun test` + `--standalone` smoke.
 
 ## Out of scope
 
-- Gate « approche » (première étape du tour, avec tool calls) : non calibré → phase
-  ultérieure, après calibration complémentaire.
-- Gate sur étapes intermédiaires à tool calls, gate par outil / sous-agent.
-- Pattern *Critique* (revue cross-famille + révision) : autre étude.
-- Routage cross-provider (toujours impossible via resolve).
-- Progression UX live pendant le buffering (phase 2) ; page GUI cascade (phase 2).
-- Annulation/interruption fine de l'escalade (phase 2) ; MVP borne le risque par un
-  timeout de fetch.
-- Remplacement de `/model` : les sessions hors alias `auto` ne sont pas gatées.
+- "Approach" gate (first step of the turn, with tool calls): not calibrated → later
+  phase, after additional calibration.
+- Gate on intermediate steps with tool calls, gate per tool / per subagent.
+- *Critique* pattern (cross-family review + revision): another study.
+- Cross-provider routing (still impossible via resolve).
+- Live UX progress during buffering (phase 2); cascade GUI page (phase 2).
+- Fine cancellation/interruption of the escalation (phase 2); the MVP bounds the risk with a
+  fetch timeout.
+- Replacement for `/model`: sessions outside the `auto` alias are not gated.
 
 ## Anti-goals
 
-- Bloquer/faire échouer une requête à cause de la gate ou de l'escalade → **fail-open**
-  (timeout/erreur gate → draft servi ; erreur fetch escalade → draft servi).
-- Écrire du contenu de draft/prompt dans le journal (métadonnées seules).
-- Gaté une session qui n'utilise pas `auto` (choix explicite souverain).
-- Escalader quand le palier draft est déjà ≥ cible (rien à gagner).
+- Block/fail a request because of the gate or the escalation → **fail-open**
+  (gate timeout/error → draft served; escalation fetch error → draft served).
+- Write draft/prompt content to the log (metadata only).
+- Gate a session that does not use `auto` (explicit choice is sovereign).
+- Escalate when the draft tier is already ≥ target (nothing to gain).
 
 ## Constraints
 
 - OpenCode V2 / `@opencode/plugin` 2.4.2, plugin Promise.
 - opencode-go primary = HTTP `/inference/go/openai/v1/chat/completions` (SSE,
-  `stream_options.include_usage:true`, usage + bloc `opencode` dans le dernier chunk).
-- Variant encodé = `reasoning_effort` top-level ; `default`/`null` → champ absent.
-- `event.request` relisible à la réponse (`clone().text()`), auth `authorization` présente.
-- Le prédicat `decisions` renvoie `probability` (PAS `choice`) → seuiller.
-- Aucune dépendance runtime hors `@opencode/plugin`. Aucun secret dans la config.
+  `stream_options.include_usage:true`, usage + `opencode` block in the last chunk).
+- Encoded variant = top-level `reasoning_effort`; `default`/`null` → field absent.
+- `event.request` re-readable at response time (`clone().text()`), `authorization` auth present.
+- The `decisions` predicate returns `probability` (NOT `choice`) → threshold it.
+- No runtime dependency outside `@opencode/plugin`. No secret in the config.
 
 ## Design
 
-### 1. Éligibilité
+### 1. Eligibility
 
-Hook `http.response`, scopé `{ providerID }`, actif seulement si :
-- `cascade.mode != off` ;
-- `event.kind === "primary"` ;
-- session routée `auto` (le routeur a résolu ce pas) ;
-- index du palier draft < index de `targetTier` (sinon rien à escalader) ;
-- réponse **texte final** : parsing du SSE bufferisé → aucun `tool_calls` dans les
-  `choices` et `finish_reason == "stop"` (ou `finish_reason` absente avec contenu
-  textuel non vide). `finish_reason=="length"` n'est pas gatée (réponse tronquée).
-  Si tool calls → pas de gate, réponse rendue intacte.
+`http.response` hook, scoped `{ providerID }`, active only if:
+- `cascade.mode != off`;
+- `event.kind === "primary"`;
+- session routed `auto` (the router resolved this step);
+- draft tier index < `targetTier` index (otherwise nothing to escalate);
+- **final text** response: parsing of the buffered SSE → no `tool_calls` in the
+  `choices` and `finish_reason == "stop"` (or `finish_reason` absent with non-empty
+  textual content). `finish_reason=="length"` is not gated (truncated response).
+  If tool calls → no gate, response rendered intact.
 
-La réponse est clonée puis bufferisée (`clone().text()`) ; l'originale n'est pas
-disturbée en mode shadow/off.
+The response is cloned then buffered (`clone().text()`); the original is not
+disturbed in shadow/off mode.
 
 ### 2. Gate
 
-`decisions(model jev, input=[{text: TASK}, {text: DRAFT complet}], questions=[predicate sufficient])`.
-- `TASK` = dernier prompt utilisateur (texte). `DRAFT` = texte assistant complet du SSE.
-- `p = answers.sufficient.probability` ; `accepté = p >= cascade.gateThreshold` (0.5).
-- `cascade.gateTimeoutMs` (défaut 1500) ; timeout/erreur/input trop grand → **fail-open**
-  (accepté, journal `source: "cascade-gate-error"`).
-- Le coût Jev (si non nul) est enregistré au ledger comme le classifieur existant.
+`decisions(model jev, input=[{text: TASK}, {text: DRAFT full}], questions=[predicate sufficient])`.
+- `TASK` = last user prompt (text). `DRAFT` = full assistant text of the SSE.
+- `p = answers.sufficient.probability`; `accepted = p >= cascade.gateThreshold` (0.5).
+- `cascade.gateTimeoutMs` (default 1500); timeout/error/input too large → **fail-open**
+  (accepted, log `source: "cascade-gate-error"`).
+- Jev's cost (if non-zero) is recorded in the ledger like the existing classifier.
 
-### 3. Escalade (mode auto, rejet)
+### 3. Escalation (auto mode, rejection)
 
-- Cible = `cascade.targetTier` (défaut `pro`). Garde de capacité : si la cible ne couvre
-  pas contexte/sortie, prendre le palier couvrant d'index > draft le moins cher ; sinon
-  accepter le draft (journal `capacity`).
+- Target = `cascade.targetTier` (default `pro`). Capacity guard: if the target does not
+  cover context/output, take the cheapest covering tier with index > draft; otherwise
+  accept the draft (log `capacity`).
 - `const b = JSON.parse(await event.request.clone().text())` ;
-  `b.model = cible.model` ; `b.reasoning_effort = cible.variant` (ou delete si null) ;
+  `b.model = target.model` ; `b.reasoning_effort = target.variant` (or delete if null) ;
   `headers = new Headers(event.request.headers)` ; `headers.delete("content-length")`.
 - `fetch(event.request.url, { method:"POST", headers, body: JSON.stringify(b), signal })`
-  avec `AbortController` + timeout (`cascade.fetchTimeoutMs`, défaut 30000).
+  with `AbortController` + timeout (`cascade.fetchTimeoutMs`, default 30000).
 - `event.response = new Response(strongText, { status, headers })`.
-- Erreur fetch / non-200 → fail-open : rendre la réponse draft bufferisée, journal.
+- Fetch error / non-200 → fail-open: render the buffered draft response, log.
 
-### 4. Comptabilité
+### 4. Accounting
 
-- **Passe (draft accepté)** : OpenCode compte le draft nativement ; rien à corriger.
-- **Escalade** : OpenCode compte la réponse forte rendue, mais `session.step.started`
-  a annoncé le modèle draft. La cascade est le **seul propriétaire** de la
-  comptabilité sur ce chemin : elle enregistre le coût du draft (passe cachée) et
-  le coût de la passe forte au prix de la cible, puis marque le message `consumed`
-  pour que le handler `session.step.ended` d'`index.ts` saute son propre
-  `ledger.record` (il continue de mettre à jour `lastStep`). `servedOverride`
-  n'est donc pas utilisé.
-- Journal cascade : `draftTier/draftModel`, `gateProbability`, `gateThreshold`,
+- **Pass (draft accepted)**: OpenCode accounts for the draft natively; nothing to correct.
+- **Escalation**: OpenCode accounts for the strong response rendered, but `session.step.started`
+  announced the draft model. The cascade is the **sole owner** of
+  accounting on this path: it records the draft cost (hidden pass) and
+  the strong pass cost at the target price, then marks the message `consumed`
+  so that the `session.step.ended` handler in `index.ts` skips its own
+  `ledger.record` (it keeps updating `lastStep`). `servedOverride`
+  is therefore not used.
+- Cascade log: `draftTier/draftModel`, `gateProbability`, `gateThreshold`,
   `accepted`, `escalated`, `targetTier/targetModel`, `draftTokens`, `strongTokens`,
-  `gateMs`, `fetchMs`, `source`. Aucun contenu.
+  `gateMs`, `fetchMs`, `source`. No content.
 
 ### 5. Modes
 
-- `off` : hook inactif (early return), aucun appel gate.
-- `shadow` : gate exécutée, journal `wouldEscalate` + probabilité, **réponse draft
-  rendue** (pas de fetch escalade). Mesure P(échec) réel sans risque qualité.
-- `auto` : gate + escalade appliquée.
+- `off`: hook inactive (early return), no gate call.
+- `shadow`: gate executed, log `wouldEscalate` + probability, **draft response
+  rendered** (no escalation fetch). Measures the real P(failure) with no quality risk.
+- `auto`: gate + escalation applied.
 
 ### 6. Config
 
-Nouveau bloc `cascade` dans `config.json` (validé comme le reste) :
+New `cascade` block in `config.json` (validated like the rest):
 ```jsonc
 "cascade": {
   "mode": "off",            // off | shadow | auto
-  "targetTier": "pro",      // doit exister dans tiers
+  "targetTier": "pro",      // must exist in tiers
   "gateThreshold": 0.5,     // 0..1
   "gateTimeoutMs": 1500,
   "fetchTimeoutMs": 30000
 }
 ```
-`targetTier` absent du catalogue → cascade inactive + avertissement journal (comme la
-validation des paliers). RPC `status` étendu avec l'état cascade ; GUI en phase 2.
+`targetTier` missing from the catalogue → cascade inactive + log warning (like
+tier validation). `status` RPC extended with the cascade state; GUI in phase 2.
 
 ## Acceptance criteria
 
-- [x] `mode=off` → aucun appel gate, réponse intacte, aucune entrée cascade au journal.
-- [x] `mode=shadow`, étape texte final éligible → gate exécutée, journal `wouldEscalate`
-      + probabilité, modèle servi = draft (aucun fetch escalade).
-- [x] `mode=auto`, `p >= seuil` → draft servi, journal `accepted=true`, pas d'escalade.
-- [x] `mode=auto`, `p < seuil` → fetch escalade vers `targetTier`, `event.response`
-      remplacé, modèle du stream = cible, journal `escalated=true` + tokens des 2 passes.
-- [x] Réponse draft avec tool calls → non gatée, rendue intacte, aucun appel Jev.
-- [x] Timeout/erreur gate → fail-open : draft servi, journal `cascade-gate-error`.
-- [x] Erreur fetch escalade / non-200 → fail-open : draft servi, journal.
-- [x] `targetTier` hors catalogue → cascade inactive, avertissement journal clair.
-- [x] Escalade → ledger enregistre les tokens du draft ; prix du pas corrigé vers cible.
-- [x] Garde capacité : cible ne couvre pas → pas d'escalade vers elle (couvrante ou draft).
-- [x] Journal sans contenu de draft/prompt (métadonnées seules).
-- [x] Palier draft déjà ≥ cible → pas de gate.
-- [x] `bun test` vert (nouveaux tests cascade) ; `bunx tsc --noEmit` propre.
+- [x] `mode=off` → no gate call, intact response, no cascade entry in the log.
+- [x] `mode=shadow`, eligible final-text step → gate executed, log `wouldEscalate`
+      + probability, served model = draft (no escalation fetch).
+- [x] `mode=auto`, `p >= threshold` → draft served, log `accepted=true`, no escalation.
+- [x] `mode=auto`, `p < threshold` → escalation fetch to `targetTier`, `event.response`
+      replaced, stream model = target, log `escalated=true` + tokens of both passes.
+- [x] Draft response with tool calls → not gated, rendered intact, no Jev call.
+- [x] Gate timeout/error → fail-open: draft served, log `cascade-gate-error`.
+- [x] Escalation fetch error / non-200 → fail-open: draft served, log.
+- [x] `targetTier` outside the catalogue → cascade inactive, clear log warning.
+- [x] Escalation → ledger records the draft tokens; step price corrected towards target.
+- [x] Capacity guard: target does not cover → no escalation to it (covering tier or draft).
+- [x] Log without draft/prompt content (metadata only).
+- [x] Draft tier already ≥ target → no gate.
+- [x] `bun test` green (new cascade tests); `bunx tsc --noEmit` clean.
 
 ## Phases
 
 ### Phase 1 — MVP cascade (shadow + auto)
-- Work : `src/cascade.ts` (parsing SSE, éligibilité, gate, escalade, comptabilité),
-  hook `http.response` dans `index.ts`, bloc config `cascade` + validation, journal
-  étendu, corrélation par messageID, tests unitaires, smoke standalone.
-- **Data model impact**: none (pas de DB ; schéma de config + journaux JSONL étendus).
-- **DoD**: `bun test` vert incluant tests cascade (parsing SSE tool-calls/usage, seuil
-  gate, réécriture requête escalade model/variant/content-length, fail-open, modes,
-  garde capacité, comptabilité) ; `bunx tsc --noEmit` propre ; smoke `--standalone` :
-  shadow journalise sans changer le modèle servi ; auto escalade un draft rejeté
-  (modèle servi = cible vérifié dans le stream + journal) et sert le draft si accepté.
+- Work: `src/cascade.ts` (SSE parsing, eligibility, gate, escalation, accounting),
+  `http.response` hook in `index.ts`, `cascade` config block + validation, extended
+  log, correlation by messageID, unit tests, standalone smoke.
+- **Data model impact**: none (no DB; config schema + extended JSONL logs).
+- **DoD**: `bun test` green including cascade tests (SSE tool-calls/usage parsing,
+  gate threshold, escalation request rewriting model/variant/content-length, fail-open,
+  modes, capacity guard, accounting); `bunx tsc --noEmit` clean; `--standalone` smoke:
+  shadow logs without changing the served model; auto escalates a rejected draft
+  (served model = target verified in the stream + log) and serves the draft if accepted.
 
-### Phase 2 — Durcissement & UX
-- Work : annulation/abort sur interruption utilisateur (AbortController par session +
-  event.subscribe), page GUI cascade (mode, cible, seuil, timeouts) + rebuild bundle,
-  seuil ajustable par `kind`, calibration complémentaire sur étapes à tool calls
-  (pour extension éventuelle du périmètre), harnais d'éval qualité routé vs fort fixe.
-- **Data model impact**: none (config + GUI ; journaux inchangés).
-- **DoD**: la page GUI affiche/enregistre les réglages cascade (bundle rebuild,
-  `bun test` garde dist) ; une interruption pendant l'escalade abort le fetch (test) ;
-  rapport de calibration approche produit ; `bun test` + `tsc` verts.
+### Phase 2 — Hardening & UX
+- Work: cancellation/abort on user interruption (AbortController per session +
+  event.subscribe), cascade GUI page (mode, target, threshold, timeouts) + bundle rebuild,
+  threshold adjustable per `kind`, additional calibration on steps with tool calls
+  (for a possible extension of the scope), quality eval harness routed vs fixed strong.
+- **Data model impact**: none (config + GUI; logs unchanged).
+- **DoD**: the GUI page displays/saves the cascade settings (bundle rebuild,
+  `bun test` guards dist); an interruption during escalation aborts the fetch (test);
+  approach calibration report produced; `bun test` + `tsc` green.
 
 ## Data model impact (summary)
 
-None. Pas de base de données. Le schéma de `config.json` gagne un bloc `cascade` ;
-`decisions.jsonl` gagne des entrées `source:"cascade*"` ; `spend.jsonl` gagne les
-passes draft cachées. Aucune migration.
+None. No database. The `config.json` schema gains a `cascade` block;
+`decisions.jsonl` gains `source:"cascade*"` entries; `spend.jsonl` gains the
+hidden draft passes. No migration.
 
 ## Open questions
 
-Aucune bloquante. (Les 3 forks — périmètre, politique données, cible — sont tranchés.)
+None blocking. (The 3 forks — scope, data policy, target — are settled.)
 
-## Decisions (à relire, renversables)
+## Decisions (to re-read, reversible)
 
-1. **Périmètre MVP = texte final** (validé calibration) ; approche/tool-calls reportés.
-2. **Draft complet envoyé à Jev** (choix utilisateur) ; journal métadonnées seules ;
-   erreur input-trop-grand → fail-open. Données restent chez opencode-go (coût 0).
-3. **Cible = `cascade.targetTier`, défaut `pro`**, garde de capacité ; pas de +1 ni de
-   réutilisation du classifieur a priori.
-4. **Seuil gate 0.5** (0 faux acceptés mesuré) ; `gateTimeoutMs` 1500, `fetchTimeoutMs`
-   30000 (bornent le risque orphan en MVP ; annulation fine en phase 2).
-5. **`cascade.mode` défaut `off`** ; `shadow` = banc de mesure recommandé avant `auto`.
-6. **Cascade uniquement sur sessions `auto`** et draft < cible ; choix explicite souverain.
-7. **Fail-open partout** : gate/escalade ne bloquent jamais la requête.
-8. **Comptabilité** : ledger plugin pour la passe draft cachée + le handler `step.ended` saute
-   son propre `ledger.record` pour les messages `consumed` par la cascade (le prix de la
-   passe forte est déjà corrigé au moment du rendu) ; budget guard a priori inchangé
-   (sélection draft), la dépense réelle double passe est comptée après coup.
-9. **Extension du plugin tier-router existant** (même dépôt, config/ledger/journal
-   partagés), pas un plugin séparé.
+1. **MVP scope = final text** (calibration validated); approach/tool calls deferred.
+2. **Full draft sent to Jev** (user choice); log metadata only;
+   input-too-large error → fail-open. Data stays with opencode-go (cost 0).
+3. **Target = `cascade.targetTier`, default `pro`**, capacity guard; no +1 and no
+   reuse of the a priori classifier.
+4. **Gate threshold 0.5** (0 false accepts measured); `gateTimeoutMs` 1500, `fetchTimeoutMs`
+   30000 (bound the orphan risk in the MVP; fine cancellation in phase 2).
+5. **`cascade.mode` default `off`**; `shadow` = recommended measurement bench before `auto`.
+6. **Cascade only on `auto` sessions** and draft < target; explicit choice is sovereign.
+7. **Fail-open everywhere**: gate/escalation never block the request.
+8. **Accounting**: plugin ledger for the hidden draft pass + the `step.ended` handler skips
+   its own `ledger.record` for messages `consumed` by the cascade (the strong
+   pass price is already corrected at render time); a priori budget guard unchanged
+   (draft selection), the actual two-pass spend is counted after the fact.
+9. **Extension of the existing tier-router plugin** (same repository, shared
+   config/ledger/log), not a separate plugin.
