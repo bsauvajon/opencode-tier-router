@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { gzipSync } from "node:zlib";
 import { checkTiers } from "../src/catalog";
 import {
   askGate,
@@ -246,6 +247,41 @@ test("escalade : model/variant réécrits et header content-length supprimé", a
   expect(body.reasoning_effort).toBe("high");
   expect(sentHeaders?.get("authorization")).toBe("Bearer secret");
   expect(sentHeaders?.has("content-length")).toBe(false);
+});
+
+test("escalade : corps gzip décompressé et content-encoding retiré", async () => {
+  let sentBody = "";
+  let sentHeaders: Headers | undefined;
+  const f = fake({
+    probability: 0.1,
+    fetchImpl: (async (_input: any, init: any) => {
+      sentBody = init.body;
+      sentHeaders = new Headers(init.headers);
+      return new Response(sse({ text: "forte", model: "qwen4-max" }), {
+        status: 200,
+        headers: { "content-type": "text/event-stream", "content-encoding": "gzip" },
+      });
+    }) as typeof fetch,
+  });
+  const plain = JSON.stringify({ model: "glm-5.3-flash", reasoning_effort: "low", messages: [] });
+  const event = {
+    ...f.event(sse()),
+    request: new Request("https://opencode.ai/inference/go/openai/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer secret",
+        "content-type": "application/json",
+        "content-encoding": "gzip",
+      },
+      body: gzipSync(plain),
+    }),
+  };
+  await createCascade(f.deps).onHttpResponse(event);
+  expect(f.logs[0].escalated).toBe(true);
+  expect(JSON.parse(sentBody).model).toBe("qwen4-max");
+  expect(sentHeaders?.get("content-encoding")).toBeNull();
+  expect(event.response.headers.get("content-encoding")).toBeNull();
+  expect(parseChatSse(await event.response.text()).text).toBe("forte");
 });
 
 test("draft avec tool calls : non gated, rendu intact", async () => {
