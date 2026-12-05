@@ -1,5 +1,7 @@
 # opencode-tier-router
 
+![opencode-tier-router](docs/banner.jpg)
+
 An OpenCode V2 plugin that picks the **model + variant** pair of a cost tier for
 every request in an `auto` session, on Jev's advice.
 
@@ -210,7 +212,9 @@ reports simulations without applying or confirming them; and `off` does not
 route or ask for confirmation.
 
 Desktop and terminal show session-specific toasts for the first selection and
-changes, including tier, model, variant and the available reason. They state what
+changes, including tier, model, variant and the available reason. Toasts stay on
+screen for 15 seconds so the transition can be read: the headline carries the
+tier names, and models, variants and the reason appear under it. They state what
 **Tier Router selected** in its resolution hook: this does not prove execution
 or the final model after later hooks or plugins. `session.step.started` instead
 reports the model observed for step accounting; it does not confirm the router's
