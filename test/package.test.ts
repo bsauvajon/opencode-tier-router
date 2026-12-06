@@ -27,7 +27,7 @@ async function packedFiles(): Promise<string[]> {
 
 test("le paquet npm est publiable", async () => {
   const pkg = await Bun.file("package.json").json();
-  expect(pkg.name).toBe("@bsauvajon/opencode-tier-router");
+  expect(pkg.name).toBe("opencode-tier-router");
   expect(pkg.private).toBeUndefined();
   expect(pkg.license).toBe("MIT");
   expect(pkg.publishConfig.access).toBe("public");

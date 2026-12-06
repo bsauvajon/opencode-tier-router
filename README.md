@@ -57,19 +57,19 @@ See `docs/faisabilite-cascade.md` and the design spec under
 ### From npm (recommended)
 
 ```bash
-opencode plugin add @bsauvajon/opencode-tier-router
+opencode plugin add opencode-tier-router
 ```
 
 or by hand in `~/.config/opencode/opencode.json`:
 
 ```jsonc
-{ "plugins": ["@bsauvajon/opencode-tier-router"] }
+{ "plugins": ["opencode-tier-router"] }
 ```
 
 OpenCode installs the package and its dependencies itself: no clone, no `bun install`.
 A bare name stays on the version it installed; run `opencode plugin update` to move to
-the latest release, or pin it (`"@bsauvajon/opencode-tier-router@0.1.0"`, or
-`"@bsauvajon/opencode-tier-router@^0.1.0"` to follow patches).
+the latest release, or pin it (`"opencode-tier-router@0.1.0"`, or
+`"opencode-tier-router@^0.1.0"` to follow patches).
 
 If you previously used the development symlink, remove it first with
 `rm ~/.config/opencode/plugins/tier-router` (this deletes only the link, not the

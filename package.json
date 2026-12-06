@@ -1,5 +1,5 @@
 {
-  "name": "@bsauvajon/opencode-tier-router",
+  "name": "opencode-tier-router",
   "version": "0.1.0",
   "description": "OpenCode V2 plugin: routes the auto model across a configurable model+variant ladder using Jev, with budget, cache and capacity guards",
   "license": "MIT",
