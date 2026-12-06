@@ -61,3 +61,33 @@ test("agrège la dépense par jour sur une fenêtre", async () => {
   expect(spent).toHaveLength(2);
   expect(spent.reduce((total, day) => total + day.usd, 0)).toBeCloseTo(0.7);
 });
+
+test("deux instances n'écrivent pas deux fois le même identifiant", async () => {
+  const path = join(dir(), "spend.jsonl");
+  const a = await openLedger(path);
+  const b = await openLedger(path);
+  a.record({ id: "shared", at: Date.now(), costUsd: 0.4 });
+  b.record({ id: "shared", at: Date.now(), costUsd: 0.4 });
+  const lines = (await Bun.file(path).text()).trim().split("\n");
+  expect(lines).toHaveLength(1);
+  expect(b.snapshot().todayUsd).toBeCloseTo(0.4);
+});
+
+test("un verrou abandonné ne fait pas perdre une écriture", async () => {
+  const path = join(dir(), "spend.jsonl");
+  await Bun.write(path + ".lock", "1");
+  const { utimesSync } = await import("node:fs");
+  utimesSync(path + ".lock", new Date(Date.now() - 10_000), new Date(Date.now() - 10_000));
+  const l = await openLedger(path);
+  l.record({ id: "after-crash", at: Date.now(), costUsd: 0.2 });
+  expect(l.snapshot().todayUsd).toBeCloseTo(0.2);
+});
+
+test("un journal tronqué ne double pas la dépense", async () => {
+  const path = join(dir(), "spend.jsonl");
+  const l = await openLedger(path);
+  l.record({ id: "keep", at: Date.now(), costUsd: 0.3 });
+  await Bun.write(path, "");
+  l.record({ id: "next", at: Date.now(), costUsd: 0.1 });
+  expect(l.snapshot().todayUsd).toBeCloseTo(0.4);
+});

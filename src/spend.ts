@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Spend } from "./types";
 
@@ -72,6 +72,11 @@ export async function openLedger(path: string): Promise<SpendLedger> {
   const refresh = () => {
     try {
       const size = statSync(path).size;
+      if (size < seenSize) {
+        // The file shrank (rotation or truncation): re-ingest from the start.
+        // `seen` keeps already-known ids from being counted twice.
+        seenSize = 0;
+      }
       if (size <= seenSize) return;
       const current = readFileSync(path, "utf8");
       const fresh = current.slice(seenSize);
@@ -85,13 +90,52 @@ export async function openLedger(path: string): Promise<SpendLedger> {
   return {
     record(entry) {
       if (!entry.id || !Number.isFinite(entry.costUsd) || entry.costUsd <= 0) return;
+      refresh();
       if (seen.has(entry.id)) return;
-      seen.add(entry.id);
-      entries.push(entry);
+      const lockPath = `${path}.lock`;
+      let locked = false;
+      for (let attempt = 0; attempt < 5 && !locked; attempt += 1) {
+        try {
+          const fd = openSync(lockPath, "wx");
+          closeSync(fd);
+          locked = true;
+        } catch {
+          try {
+            const st = statSync(lockPath);
+            if (Date.now() - st.mtimeMs > 2000) {
+              unlinkSync(lockPath);
+              continue;
+            }
+          } catch {
+            /* ignore */
+          }
+          try {
+            const buf = new Int32Array(new SharedArrayBuffer(4));
+            Atomics.wait(buf, 0, 0, 5);
+          } catch {
+            /* ignore */
+          }
+        }
+      }
       try {
-        appendFileSync(path, `${JSON.stringify(entry)}\n`, "utf8");
-      } catch {
-        /* an unwritable ledger must never break a request */
+        refresh();
+        if (seen.has(entry.id)) return;
+        seen.add(entry.id);
+        entries.push(entry);
+        try {
+          appendFileSync(path, `${JSON.stringify(entry)}\n`, "utf8");
+          seenSize = statSync(path).size;
+        } catch {
+          /* an unwritable ledger must never break a request */
+        }
+      } finally {
+        if (locked) {
+          try {
+            unlinkSync(lockPath);
+          } catch {
+            /* ignore */
+          }
+        }
       }
     },
     daily(days, now = Date.now()) {
