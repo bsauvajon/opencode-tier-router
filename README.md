@@ -54,7 +54,28 @@ See `docs/faisabilite-cascade.md` and the design spec under
 
 ## Installation
 
-### From a release
+### From npm (recommended)
+
+```bash
+opencode plugin add @bsauvajon/opencode-tier-router
+```
+
+or by hand in `~/.config/opencode/opencode.json`:
+
+```jsonc
+{ "plugins": ["@bsauvajon/opencode-tier-router"] }
+```
+
+OpenCode installs the package and its dependencies itself: no clone, no `bun install`.
+A bare name stays on the version it installed; run `opencode plugin update` to move to
+the latest release, or pin it (`"@bsauvajon/opencode-tier-router@0.1.0"`, or
+`"@bsauvajon/opencode-tier-router@^0.1.0"` to follow patches).
+
+If you previously used the development symlink, remove it first with
+`rm ~/.config/opencode/plugins/tier-router` (this deletes only the link, not the
+checkout it points to) and drop the `./plugins/tier-router` entry from `plugins`.
+
+### From a release archive
 
 Download `opencode-tier-router-vX.Y.Z.tar.gz` from the repository releases, then:
 
@@ -71,9 +92,7 @@ Download `opencode-tier-router-vX.Y.Z.tar.gz` from the repository releases, then
 )
 ```
 
-If you previously used the development symlink, remove it first with
-`rm ~/.config/opencode/plugins/tier-router`; this deletes only the link, not
-the checkout it points to.
+If you previously used the development symlink, remove it first (see above).
 
 then in `~/.config/opencode/opencode.json`:
 
@@ -88,7 +107,7 @@ bun install
 ln -s "$PWD" ~/.config/opencode/plugins/tier-router
 ```
 
-Use the same `plugins` entry as above.
+Use the same `plugins` entry as the archive install.
 
 Select `opencode-go/auto` as the model afterwards. Check that the plugin loaded
 with `opencode models | grep opencode-go/auto`.
@@ -336,3 +355,29 @@ bun install
 bun test
 bunx tsc --noEmit
 ```
+
+`bun test` also packs the npm tarball (`npm pack --dry-run`) and checks that every
+plugin part is inside and that tests, docs and tooling stay out, so a broken `files`
+list fails before a tag is pushed. npm must be on the `PATH` for that check; CI pins
+Node 24.
+
+### Releasing
+
+1. Bump `version` in `package.json` and merge to `main`.
+2. `git tag v<version> && git push origin v<version>`.
+
+The `Release` workflow then checks the tag against `package.json`, re-runs typecheck,
+tests and the bundle freshness check in a job without publish rights, then publishes to
+npm through trusted publishing (OIDC: no token in the repository) and creates the GitHub
+release with the source archive. A version already on npm and an existing GitHub release
+are skipped, so the workflow can be re-run.
+
+The very first publish of a new package cannot use trusted publishing: npm requires the
+package to exist before a trusted publisher can be attached. Publish `0.1.0` once by
+hand (`npm publish --access public`, npm login with 2FA), then add the trusted
+publisher on npmjs.com — GitHub Actions, user `bsauvajon`, repository
+`opencode-tier-router`, workflow filename `release.yml`, with `npm publish` allowed.
+A new trusted publisher must complete its first successful publish within 2 days: the
+`v0.1.0` tag does not count (that version is already on npm, so the workflow skips it),
+so publish the next version through the workflow within 2 days or the configuration
+expires and has to be created again.

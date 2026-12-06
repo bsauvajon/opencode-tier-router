@@ -105,7 +105,7 @@ test("GUI web never subscribes to informational routing events", () => {
 });
 
 test("TUI filters sessions, reconnects without stale events, and unsubscribes", async () => {
-  const entry = await import("opencode-tier-router/tui").catch(() => undefined);
+  const entry = await import("@bsauvajon/opencode-tier-router/tui").catch(() => undefined);
   expect(entry?.default).toBeDefined();
   const first = client(); const second = client(); const toasts: any[] = [];
   let current = first; let route: { type: "session"; sessionID: string } | { type: "home" } = { type: "session", sessionID: "ses_1" };
@@ -164,7 +164,7 @@ for (const kind of ["Desktop", "TUI"] as const) {
         });
       });
     } else {
-      const tui = (await import("opencode-tier-router/tui")).default;
+      const tui = (await import("@bsauvajon/opencode-tier-router/tui")).default;
       const context = {
         get client() { return currentClient(); }, location: { directory: "/project" },
         data: { on: (_type: string, fn: () => void) => { reconnect = fn; return () => {}; } },
