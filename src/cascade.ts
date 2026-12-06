@@ -24,6 +24,10 @@ export interface ParsedSse {
   hasToolCalls: boolean;
   finishReason: string | null;
   usage: Required<StepTokens>;
+  /** `prompt_tokens` as reported, cached share included. */
+  promptTokens: number;
+  /** `cached_tokens` as reported. */
+  cachedTokens: number;
   model: string | null;
   isTextFinal: boolean;
 }
@@ -82,6 +86,8 @@ export function parseChatSse(text: string): ParsedSse {
     hasToolCalls: false,
     finishReason: null,
     usage: emptyTokens(),
+    promptTokens: 0,
+    cachedTokens: 0,
     model: null,
     isTextFinal: false,
   };
@@ -102,10 +108,20 @@ export function parseChatSse(text: string): ParsedSse {
       const opencode = chunk.usage.opencode?.tokens ?? {};
       const details = chunk.usage.completion_tokens_details ?? {};
       const cached = chunk.usage.prompt_tokens_details ?? {};
-      result.usage.input = num(chunk.usage.prompt_tokens ?? opencode.input);
+      const promptTokens = num(chunk.usage.prompt_tokens ?? opencode.input);
+      const cachedTokens = num(cached.cached_tokens ?? opencode.cache_read);
+      result.promptTokens = promptTokens;
+      result.cachedTokens = cachedTokens;
+      // OpenAI-style `prompt_tokens` includes the cached share, while the host
+      // reports fresh input only. Normalise here so estimateStepCost prices the
+      // cached part once, at the cache rate.
+      result.usage.input =
+        chunk.usage.prompt_tokens !== undefined
+          ? Math.max(0, promptTokens - cachedTokens)
+          : promptTokens;
       result.usage.output = num(chunk.usage.completion_tokens ?? opencode.output);
       result.usage.reasoning = num(details.reasoning_tokens ?? opencode.reasoning);
-      result.usage.cacheRead = num(cached.cached_tokens ?? opencode.cache_read);
+      result.usage.cacheRead = cachedTokens;
       result.usage.cacheWrite = num(opencode.cache_write_5m ?? opencode.cache_write);
     }
     for (const choice of Array.isArray(chunk.choices) ? chunk.choices : []) {

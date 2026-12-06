@@ -139,7 +139,31 @@ test("parseChatSse extrait texte, usage et finish_reason", () => {
   expect(parsed.text).toBe("bonjour");
   expect(parsed.isTextFinal).toBe(true);
   expect(parsed.model).toBe("qwen4-max");
-  expect(parsed.usage).toEqual({ input: 100, output: 20, reasoning: 5, cacheRead: 10, cacheWrite: 0 });
+  expect(parsed.usage).toEqual({ input: 90, output: 20, reasoning: 5, cacheRead: 10, cacheWrite: 0 });
+});
+
+test("normalise les tokens en cache : input = prompt_tokens - cached_tokens", () => {
+  const parsed = parseChatSse(
+    sse({ usage: { prompt_tokens: 135_000, prompt_tokens_details: { cached_tokens: 133_072 } } }),
+  );
+  expect(parsed.usage.input).toBe(1_928);
+  expect(parsed.usage.cacheRead).toBe(133_072);
+  expect(parsed.promptTokens).toBe(135_000);
+  expect(parsed.cachedTokens).toBe(133_072);
+});
+
+test("cached_tokens supérieur à prompt_tokens ne donne jamais un input négatif", () => {
+  const parsed = parseChatSse(
+    sse({ usage: { prompt_tokens: 100, prompt_tokens_details: { cached_tokens: 500 } } }),
+  );
+  expect(parsed.usage.input).toBe(0);
+  expect(parsed.usage.cacheRead).toBe(500);
+});
+
+test("sans cached_tokens, input reste prompt_tokens", () => {
+  const parsed = parseChatSse(sse({ usage: { prompt_tokens: 100, prompt_tokens_details: {} } }));
+  expect(parsed.usage.input).toBe(100);
+  expect(parsed.cachedTokens).toBe(0);
 });
 
 test("parseChatSse marque les tool calls comme non éligibles", () => {
@@ -230,6 +254,45 @@ test("auto + draft rejeté : escalade, réponse remplacée, doubles tokens compt
     ].sort(),
   );
   expect(cascade.takeEscalated("session-1")).toBe(true);
+});
+
+test("escalade : le coût enregistré n'inclut pas la part en cache du prompt", async () => {
+  const f = fake({
+    probability: 0.1,
+    fetchImpl: (async (_input: any, _init: any) =>
+      new Response(
+        sse({
+          text: "réponse forte",
+          model: "qwen4-max",
+          usage: {
+            prompt_tokens: 135_000,
+            completion_tokens: 57,
+            completion_tokens_details: { reasoning_tokens: 0 },
+            prompt_tokens_details: { cached_tokens: 133_072 },
+          },
+        }),
+        { status: 200 },
+      )) as typeof fetch,
+  });
+  const event = f.event(
+    sse({
+      usage: {
+        prompt_tokens: 140_777,
+        completion_tokens: 66,
+        completion_tokens_details: { reasoning_tokens: 0 },
+        prompt_tokens_details: { cached_tokens: 140_416 },
+      },
+    }),
+  );
+  await createCascade(f.deps).onHttpResponse(event);
+  const strong = f.records.find((r) => r.id.startsWith("cascade-strong"));
+  const draft = f.records.find((r) => r.id.startsWith("cascade-draft"));
+  const expectedStrong = (1_928 * 1.5 + 133_072 * 0.15 + 57 * 4.5) / 1e6;
+  const expectedDraft = (361 * 0.15 + 140_416 * 0.015 + 66 * 0.5) / 1e6;
+  expect(strong).toBeDefined();
+  expect(draft).toBeDefined();
+  expect(Math.abs((strong?.costUsd ?? 0) - expectedStrong) / expectedStrong).toBeLessThan(0.01);
+  expect(Math.abs((draft?.costUsd ?? 0) - expectedDraft) / expectedDraft).toBeLessThan(0.01);
 });
 
 test("escalade : model/variant réécrits et header content-length supprimé", async () => {
