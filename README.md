@@ -196,6 +196,8 @@ tier is not silently replaced.
 | `classifier.timeoutMs` | `900` | Total classifier budget. |
 | `classifier.minPromptChars` | `12` | Below this, no routing. |
 | `classifier.confidenceThreshold` | `0.34` | Below this, the current tier is kept. |
+| `classifier.maxCostUsd` | `0.01` | Sanity cap for a reported classifier or gate cost. |
+| `classifier.estimatedUsdPerCall` | — | Nominal cost recorded when the provider reports none (classifier and gate models are billed outside the chat catalogue). |
 | `kindMinimumTier` | `plan/review/refactor → pro`, `debug/implement/explain → standard`, `chat → quick` | Floor per task kind. |
 | `budget.dailyUsd` / `monthlyUsd` | — | Machine-wide caps (every project, every session). |
 | `budget.softRatio` / `hardRatio` | `0.7` / `0.9` | Budget thresholds influence the proposed tier; confirmation can keep the current tier. |
@@ -280,7 +282,20 @@ checkpoint succeeds. Entries contain no prompt, tool output or secret:
 ```
 
 `source` is one of `jev`, `jev-held`, `heuristic`, `sticky`, `tiny`, `cheap`,
-`capacity`, `budget`, `cache`, `forced`, `fallback`.
+`capacity`, `budget`, `cache`, `forced`, `fallback`, `cascade`, `cascade-budget`,
+`cascade-gate-error`, `cascade-capacity`, `cascade-fetch-error`, `classifier-call`,
+`gate-call`, `outcome`, `rating`.
+
+Every routing decision also carries `turn`, `taskKind`, `classifier`,
+`confidence`, `proposedTier`, `proposedIndex`, `contextTokens`,
+`cachedTokens`, `classifierCostUsd` and `classifierTokens`. `kind` remains the
+resolve kind (`primary`/`title`); `taskKind` is the classifier's task kind.
+
+`outcome` entries log the per-step quality signal: `servedTier`, `servedModel`,
+`servedVariant`, `routedTier`, `routedModel`, `finish`, `toolCalls`,
+`toolFailures`, `escalated`, and `corrected`. `rating` entries log
+`/tier-router rate <1-5>` results. Neither carries a `tier` key, so they do not
+appear in the GUI decision list. Neither contains prompt or response text.
 
 ## Cache measurement
 
@@ -315,6 +330,19 @@ for no reason.
 
 As a result the budget remains an **estimate**, not an invoice.
 
+The quality cascade measures its own cost from the SSE stream. The provider's
+`prompt_tokens` includes the cached share, so the plugin bills only the fresh
+part at the input rate and the cached part at the cache rate; a warm 100k-token
+step therefore costs cents, not dollars. Entries written before this change
+overstate cascade cost by roughly 5× and are not rewritten.
+
+The cascade stops as soon as spend reaches the soft budget ratio: no gate and
+no escalation run, and the draft answer is served. Setting `mode: shadow` keeps
+this observable without applying it.
+
+`/tier-router rate <1-5>` records a quality rating for the last assistant step
+of the session, correlated with the tier that served it.
+
 ## Known limitations
 
 - Refused targets are not proposed again in the same turn for the same
@@ -344,7 +372,9 @@ As a result the budget remains an **estimate**, not an invoice.
 - The `auto` alias is re-added on every transform reload; a refresh of the
   managed catalogue can make it disappear for a few seconds.
 - One Jev call per step (up to 4 per turn). No per-turn cache yet.
-- The spend ledger is append-only and never pruned.
+- The spend ledger is append-only and never pruned. It may contain historical
+duplicate lines (one per plugin instance on the machine); `snapshot()` and
+`daily()` deduplicate by message id, so budget figures stay correct.
 - Interactive acceptance on OpenCode 2.4.2 has not been performed for Desktop,
   terminal, web or standalone. The locally available OpenCode 2.4.5 is not a
   substitute for that validation.

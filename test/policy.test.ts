@@ -39,7 +39,7 @@ const base = () => ({
 
 test("monte immédiatement vers le palier décidé", () => {
   const d = decide({ ...base(), decision: { index: 2, kind: "implement", confidence: 0.8 } });
-  expect(d).toEqual({ index: 2, reason: "jev", source: "jev" });
+  expect(d).toEqual({ index: 2, reason: "jev", source: "jev", proposed: 2, taskKind: "implement" });
 });
 
 test("ne descend pas dans le même tour", () => {

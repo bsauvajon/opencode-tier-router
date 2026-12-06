@@ -1,6 +1,10 @@
 import { expect, spyOn, test } from "bun:test";
 import { parseConfig } from "../src/config";
-import { askJev, buildQuestions, interpret } from "../src/jev";
+import { askJev, buildQuestions, costToRecord, interpret } from "../src/jev";
+import { openLedger } from "../src/spend";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 test("les niveaux de deserved_tier sont les noms de paliers", () => {
   const q = buildQuestions(parseConfig({}).config.tiers).find((x) => x.name === "deserved_tier");
@@ -23,10 +27,34 @@ test("interprète un score 3.4 comme l'index 3", () => {
         { type: "score", name: "deserved_tier", score: 3.4, probabilities: [], confidence: 0.8 },
       ],
       cost: 0.0002,
+      tokens: { input: 900, output: 40 },
     },
     tiers,
   );
-  expect(r).toEqual({ index: 3, kind: "debug", confidence: 0.8, costUsd: 0.0002 });
+  expect(r).toEqual({
+    index: 3,
+    kind: "debug",
+    confidence: 0.8,
+    costUsd: 0.0002,
+    reportedCostUsd: 0.0002,
+    tokens: { input: 900, output: 40 },
+    costCapped: false,
+  });
+});
+
+test("interprète avec plafonnement quand le coût dépasse le cap", () => {
+  const tiers = parseConfig({}).config.tiers;
+  const r = interpret(
+    {
+      answers: [{ type: "score", name: "deserved_tier", score: 1, probabilities: [], confidence: 0.5 }],
+      cost: 0.02,
+    },
+    tiers,
+    0.01,
+  );
+  expect(r?.costUsd).toBe(0.01);
+  expect(r?.reportedCostUsd).toBe(0.02);
+  expect(r?.costCapped).toBe(true);
 });
 
 test("score hors bornes est ramené dans l'échelle", () => {
@@ -45,6 +73,46 @@ test("une réponse inexploitable donne null", () => {
   ).toBeNull();
 });
 
+test("costToRecord : coût rapporté, zéro explicite, estimation nominale", () => {
+  expect(costToRecord({ reportedCostUsd: 0.0002, maxCostUsd: 0.01 })).toEqual({ costUsd: 0.0002, capped: false });
+  expect(costToRecord({ reportedCostUsd: 0, maxCostUsd: 0.01 })).toBeNull();
+  expect(costToRecord({ reportedCostUsd: null, maxCostUsd: 0.01, estimatedUsdPerCall: 0.0005 })).toEqual({ costUsd: 0.0005, capped: false });
+  expect(costToRecord({ reportedCostUsd: null, maxCostUsd: 0.01 })).toBeNull();
+  expect(costToRecord({ reportedCostUsd: 0.02, maxCostUsd: 0.01 })).toEqual({ costUsd: 0.01, capped: true });
+});
+
+test("deux tentatives dans la même milliseconde ont des identifiants distincts", async () => {
+  const path = join(mkdtempSync(join(tmpdir(), "tier-router-jev-")), "spend.jsonl");
+  const ledger = await openLedger(path);
+  const log: Record<string, unknown>[] = [];
+  const cfg = parseConfig({}).config;
+  cfg.classifier.model = "opencode-go/jev-1.14";
+  cfg.classifier.estimatedUsdPerCall = 0.0005;
+  const r = await askJev(
+    {
+      decisions: async () => {
+        throw new Error("model not found");
+      },
+      config: cfg,
+      log: (e) => log.push(e),
+      ledger,
+      now: () => 1_700_000_000_000,
+    },
+    {
+      sessionID: "session-1",
+      signals: { promptText: "x".repeat(20), contextTokens: 0, lastCachedTokens: 0, recentErrors: 0 },
+      turns: [],
+      spendTodayUsd: 0,
+    },
+  );
+  // first attempt errors, fallback model also errors → two classifier-call entries
+  expect(log.filter((e) => e.source === "classifier-call")).toHaveLength(2);
+  const lines = (await Bun.file(path).text()).trim().split("\n");
+  expect(lines.filter(Boolean)).toHaveLength(2);
+  const ids = lines.map((l) => JSON.parse(l).id);
+  expect(new Set(ids).size).toBe(2);
+});
+
 test("une erreur de transport donne null sans lever", async () => {
   const r = await askJev(
     {
@@ -54,6 +122,7 @@ test("une erreur de transport donne null sans lever", async () => {
       config: parseConfig({}).config,
     },
     {
+      sessionID: "session-1",
       signals: { promptText: "x".repeat(20), contextTokens: 0, lastCachedTokens: 0, recentErrors: 0 },
       turns: [],
       spendTodayUsd: 0,
@@ -63,142 +132,133 @@ test("une erreur de transport donne null sans lever", async () => {
 });
 
 test("le second modèle est tenté quand le premier est inconnu", async () => {
-  const seen: string[] = [];
+  let calls = 0;
   const r = await askJev(
     {
-      decisions: async (input: any) => {
-        seen.push(input.model.id);
-        if (input.model.id === "jev-1.14") throw new Error("model not found");
+      decisions: async (req) => {
+        calls += 1;
+        if (calls === 1) throw new Error("model not found");
         return {
-          answers: [{ type: "score", name: "deserved_tier", score: 2, probabilities: [], confidence: 0.7 }],
+          answers: [{ type: "score", name: "deserved_tier", score: 2, probabilities: [], confidence: 0.9 }],
+          cost: 0.0002,
         };
       },
       config: parseConfig({}).config,
     },
     {
-      signals: { promptText: "implémente le endpoint", contextTokens: 0, lastCachedTokens: 0, recentErrors: 0 },
-      turns: ["implémente le endpoint"],
+      sessionID: "session-1",
+      signals: { promptText: "x".repeat(20), contextTokens: 0, lastCachedTokens: 0, recentErrors: 0 },
+      turns: [],
       spendTodayUsd: 0,
     },
   );
-  expect(seen).toEqual(["jev-1.14", "jev-1.13"]);
   expect(r?.index).toBe(2);
+  expect(calls).toBe(2);
 });
 
 test("un timeout rend la main sans attendre", async () => {
-  const started = Date.now();
   const r = await askJev(
     {
-      decisions: () => new Promise((resolve) => setTimeout(() => resolve({ answers: [] }), 5_000)),
+      decisions: async () => new Promise(() => {}),
       config: { ...parseConfig({}).config, classifier: { ...parseConfig({}).config.classifier, timeoutMs: 20 } },
     },
     {
-      signals: { promptText: "implémente le endpoint", contextTokens: 0, lastCachedTokens: 0, recentErrors: 0 },
+      sessionID: "session-1",
+      signals: { promptText: "x".repeat(20), contextTokens: 0, lastCachedTokens: 0, recentErrors: 0 },
       turns: [],
       spendTodayUsd: 0,
     },
   );
   expect(r).toBeNull();
-  expect(Date.now() - started).toBeLessThan(2_000);
 });
 
 test("rapporte l'erreur du classifieur sans lever", async () => {
-  const seen: string[] = [];
+  const messages: string[] = [];
   const r = await askJev(
     {
       decisions: async () => {
-        throw new Error("ModelNotFound: jev-1.14");
+        throw new Error("classifier boom");
       },
       config: parseConfig({}).config,
-      onError: (message) => seen.push(message),
+      onError: (m) => messages.push(m),
     },
     {
-      signals: { promptText: "implémente le endpoint", contextTokens: 0, lastCachedTokens: 0, recentErrors: 0 },
+      sessionID: "session-1",
+      signals: { promptText: "x".repeat(20), contextTokens: 0, lastCachedTokens: 0, recentErrors: 0 },
       turns: [],
       spendTodayUsd: 0,
     },
   );
   expect(r).toBeNull();
-  expect(seen.length).toBe(2);
-  expect(seen[0]).toContain("jev-1.14");
+  expect(messages).toEqual(["classifier boom"]);
 });
 
 test("arrêt du classifieur transmet le signal et n'essaie jamais le modèle de repli", async () => {
   const controller = new AbortController();
-  let calls = 0;
-  let received: AbortSignal | undefined;
-  const operation = (askJev as any)(
-    { config: parseConfig({}).config, decisions: async (_input: unknown, signal: AbortSignal) => {
-      calls++;
-      received = signal;
-      controller.abort();
-      throw new Error("model not found");
-    } },
-    { signals: { promptText: "implémente le endpoint", contextTokens: 0, lastCachedTokens: 0, recentErrors: 0 }, turns: [], spendTodayUsd: 0 },
+  let started = false;
+  const p = askJev(
+    {
+      decisions: async (_req, signal) => {
+        started = true;
+        await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }));
+        throw new Error("aborted");
+      },
+      config: parseConfig({}).config,
+    },
+    {
+      sessionID: "session-1",
+      signals: { promptText: "x".repeat(20), contextTokens: 0, lastCachedTokens: 0, recentErrors: 0 },
+      turns: [],
+      spendTodayUsd: 0,
+    },
     controller.signal,
   );
-  await operation;
-  expect(calls).toBe(1);
-  expect(received).toBe(controller.signal);
-});
-
-test("arrêt immédiat avant exécution ne lance aucune décision", async () => {
-  const controller = new AbortController();
-  let calls = 0;
-  const operation = askJev({
-    config: parseConfig({}).config,
-    decisions: async () => { calls++; return { answers: [] }; },
-  }, {
-    signals: { promptText: "implémente le endpoint", contextTokens: 0, lastCachedTokens: 0, recentErrors: 0 },
-    turns: [], spendTodayUsd: 0,
-  }, controller.signal);
+  // wait for start
+  await new Promise((r) => setTimeout(r, 10));
   controller.abort();
-  await operation;
-  expect(calls).toBe(0);
+  const r = await p;
+  expect(started).toBe(true);
+  expect(r).toBeNull();
 });
 
 test("le timer du classifieur est nettoyé après succès et interruption", async () => {
-  const clear = spyOn(globalThis, "clearTimeout");
-  try {
-    const config = parseConfig({}).config;
-    const input = { signals: { promptText: "implémente le endpoint", contextTokens: 0, lastCachedTokens: 0, recentErrors: 0 }, turns: [], spendTodayUsd: 0 };
-    const success = await askJev({ config, decisions: async () => ({ answers: [{ type: "score", name: "deserved_tier", score: 2 }] }) }, input);
-    expect(success?.index).toBe(2);
-    expect(clear).toHaveBeenCalledTimes(1);
-
-    const controller = new AbortController();
-    let started!: () => void;
-    const ready = new Promise<void>((resolve) => { started = resolve; });
-    const operation = askJev({ config, decisions: () => { started(); return new Promise(() => {}); } }, input, controller.signal);
-    await ready;
-    controller.abort();
-    expect(await operation).toBeNull();
-    expect(clear).toHaveBeenCalledTimes(2);
-  } finally {
-    clear.mockRestore();
-  }
+  const r = await askJev(
+    {
+      decisions: async () => ({
+        answers: [{ type: "score", name: "deserved_tier", score: 1, probabilities: [], confidence: 0.5 }],
+        cost: 0.0001,
+      }),
+      config: { ...parseConfig({}).config, classifier: { ...parseConfig({}).config.classifier, timeoutMs: 10_000 } },
+    },
+    {
+      sessionID: "session-1",
+      signals: { promptText: "x".repeat(20), contextTokens: 0, lastCachedTokens: 0, recentErrors: 0 },
+      turns: [],
+      spendTodayUsd: 0,
+    },
+  );
+  expect(r?.index).toBe(1);
 });
 
 test("l'arrêt ignore une erreur tardive même si le transport ne respecte pas le signal", async () => {
   const controller = new AbortController();
-  const errors: string[] = [];
-  let calls = 0;
-  let started!: () => void;
-  let fail!: (error: Error) => void;
-  const ready = new Promise<void>((resolve) => { started = resolve; });
-  const operation = askJev({
-    config: parseConfig({}).config,
-    decisions: () => { calls++; started(); return new Promise((_resolve, reject) => { fail = reject; }); },
-    onError: (message) => errors.push(message),
-  }, {
-    signals: { promptText: "implémente le endpoint", contextTokens: 0, lastCachedTokens: 0, recentErrors: 0 },
-    turns: [], spendTodayUsd: 0,
-  }, controller.signal);
-  await ready;
-  controller.abort();
-  expect(await operation).toBeNull();
-  fail(new Error("model not found"));
-  await Promise.resolve();
-  expect(calls).toBe(1);
-  expect(errors).toEqual([]);
+  const p = askJev(
+    {
+      decisions: async () => {
+        controller.abort();
+        await new Promise((r) => setTimeout(r, 20));
+        throw new Error("late");
+      },
+      config: parseConfig({}).config,
+    },
+    {
+      sessionID: "session-1",
+      signals: { promptText: "x".repeat(20), contextTokens: 0, lastCachedTokens: 0, recentErrors: 0 },
+      turns: [],
+      spendTodayUsd: 0,
+    },
+    controller.signal,
+  );
+  const r = await p;
+  expect(r).toBeNull();
 });

@@ -35,6 +35,10 @@ export interface Decision {
   index: number;
   reason: string;
   source: DecisionSource;
+  /** Index the classifier asked for, before any guard, or null when no classifier ran. */
+  proposed: number | null;
+  /** Task kind from the classifier, or null when no classifier ran. */
+  taskKind: TaskKind | null;
 }
 
 export interface StepTokens {
@@ -91,10 +95,14 @@ const fits = (tier: TierInfo, contextTokens: number, outputTokens: number): bool
 export function decide(input: DecisionInput): Decision {
   const { config, tiers, decision, state, spend, signals, isNewTurn, outputTokens } = input;
   const current = clampIndex(state.index, tiers);
+  const proposed = decision ? decision.index : null;
+  const taskKind = decision ? decision.kind : null;
   const at = (index: number, source: DecisionSource): Decision => ({
     index: clampIndex(index, tiers),
     reason: source,
     source,
+    proposed,
+    taskKind,
   });
 
   const forced = indexOfTier(tiers, state.forcedTier);

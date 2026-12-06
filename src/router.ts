@@ -187,6 +187,12 @@ export function createRouter(deps: RouterDeps): Router {
       let routed = false;
       let classifier: "jev" | "heuristic" | undefined;
       let confidence: number | undefined;
+      let classifierCostUsd: number | null = null;
+      let classifierTokens: { input: number; output: number } | null = null;
+      let contextTokens = 0;
+      let cachedTokens = 0;
+      let taskKind: TaskKind | null = null;
+      let proposed: number | null = null;
       let initial = false;
       let modelMutated = false;
       let capturedTurn = 0;
@@ -194,6 +200,7 @@ export function createRouter(deps: RouterDeps): Router {
       let capturedMode: Mode = "off";
       let capturedFeedback: FeedbackMode = "information";
       let configFingerprint = "";
+      let audit: () => Record<string, unknown> = () => ({});
       const equal = (a: AppliedTier, b: AppliedTier) => a.name === b.name && a.providerID === b.providerID && a.model === b.model && a.variant === b.variant;
       const isCurrent = () => {
         if (signal.aborted || !snapshot || active.get(sessionID) !== controller) return false;
@@ -279,28 +286,45 @@ export function createRouter(deps: RouterDeps): Router {
                 lastCachedTokens: usage.cachedTokens,
                 recentErrors: /error|erreur|failed|échoue|exception/i.test(promptText) ? 1 : 0,
               };
+              contextTokens = signals.contextTokens;
+              cachedTokens = signals.lastCachedTokens;
               const tiny = promptText.length === 0 || promptText.length < config.classifier.minPromptChars || promptText.startsWith("/") || ACK.test(promptText);
               if (tiny && (!state.forcedTier || config.feedback !== "confirmation")) {
                 source = promptText.length ? "tiny" : "sticky";
               } else {
                 const spend = deps.ledger.snapshot(now());
-                const jev = tiny ? null : await deps.askJev({ signals, turns: turns.map((turn) => turn.text), spendTodayUsd: spend.todayUsd }, signal);
+                const jev = tiny ? null : await deps.askJev({ sessionID, signals, turns: turns.map((turn) => turn.text), spendTodayUsd: spend.todayUsd }, signal);
                 signal.throwIfAborted();
                 if (!isCurrent()) { states.delete(sessionID); return; }
                 const decision = jev ? { index: jev.index, kind: jev.kind as TaskKind, confidence: jev.confidence } : tiny ? null : classifyHeuristically(signals, tiers.length);
                 if (decision) { classifier = jev ? "jev" : "heuristic"; confidence = decision.confidence; }
-                if (jev?.costUsd) deps.ledger.record({ id: `classifier:${sessionID}:${now()}`, at: now(), costUsd: jev.costUsd });
+                classifierCostUsd = jev ? jev.costUsd : null;
+                classifierTokens = jev ? jev.tokens : null;
                 const result = decide({ config, tiers, decision, state, spend, signals, isNewTurn: state.turn > (state.lastRoutedTurn ?? -1), outputTokens: Math.max(4_000, usage.outputTokens) });
                 candidateIndex = Math.min(tiers.length - 1, Math.max(0, result.index));
                 source = result.source === "jev" ? (jev ? "jev" : "heuristic") : result.source === "sticky" && jev ? "jev-held" : result.source;
+                taskKind = decision ? decision.kind : null;
+                proposed = result.proposed;
                 routed = true;
               }
             } catch (error) {
               if (!isCurrent()) return;
-              deps.log({ at: new Date(now()).toISOString(), sessionID, kind: event.kind, source: "error", phase: "error", outcome: "error", message: "routing input unavailable" });
+              deps.log({ at: new Date(now()).toISOString(), sessionID, kind: event.kind, source: "error", phase: "error", outcome: "error", message: "routing input unavailable", ...audit() });
               source = "fallback";
             }
           }
+          audit = () => ({
+            turn: state.turn,
+            taskKind,
+            classifier: classifier ?? null,
+            confidence: confidence ?? null,
+            proposedTier: proposed != null && tiers[proposed] ? tiers[proposed].tier.name : null,
+            proposedIndex: proposed,
+            contextTokens,
+            cachedTokens,
+            classifierCostUsd,
+            classifierTokens,
+          });
           signal.throwIfAborted();
           if (!isCurrent()) { states.delete(sessionID); return; }
           const target = tiers[candidateIndex]?.tier;
@@ -309,7 +333,7 @@ export function createRouter(deps: RouterDeps): Router {
           const from = entry.identity;
           if (config.mode === "shadow") {
             state.wouldIndex = candidateIndex;
-            serve(event, state.index, sessionID, event.kind, source, snapshot, { phase: "simulated", wouldServe: target.name });
+            serve(event, state.index, sessionID, event.kind, source, snapshot, { phase: "simulated", wouldServe: target.name, ...audit() });
             if (!equal(from, to)) deps.emit({ sessionID, turn: state.turn, status: "simulated", from, to, reason: source });
             return;
           }
@@ -323,14 +347,14 @@ export function createRouter(deps: RouterDeps): Router {
               entry.stored = saved;
               state.lastRoutedTurn = state.turn;
             }
-            serve(event, state.index, sessionID, event.kind, source, snapshot, { phase: "selected" });
+            serve(event, state.index, sessionID, event.kind, source, snapshot, { phase: "selected", ...audit() });
             if (initial) deps.emit({ sessionID, turn: state.turn, status: "selected", to, reason: source });
             return;
           }
           const rejected = entry.stored.lastRejected;
           const rejections = entry.stored.rejections;
           if (config.feedback === "confirmation" && ((rejected && rejected.turn === state.turn && rejected.configFingerprint === configFingerprint && equal(rejected.from, from) && equal(rejected.to, to)) || (rejections && rejections.turn === state.turn && rejections.configFingerprint === configFingerprint && rejections.entries.some((item) => equal(item.from, from) && equal(item.to, to))))) {
-            serve(event, state.index, sessionID, event.kind, "rejected", snapshot, { phase: "retained", outcome: "rejected" });
+            serve(event, state.index, sessionID, event.kind, "rejected", snapshot, { phase: "retained", outcome: "rejected", ...audit() });
             return;
           }
           proposal = { id: crypto.randomUUID(), sessionID, from, to, reason: source };
@@ -340,7 +364,7 @@ export function createRouter(deps: RouterDeps): Router {
           signal.throwIfAborted();
           if (!isCurrent()) { states.delete(sessionID); return; }
           entry.stored = pending;
-          deps.log({ at: new Date(now()).toISOString(), sessionID, kind: event.kind, source, phase: "proposal", proposalID: proposal.id, from, to, reason: source });
+          deps.log({ at: new Date(now()).toISOString(), sessionID, kind: event.kind, source, phase: "proposal", proposalID: proposal.id, from, to, reason: source, ...audit() });
         });
         signal.throwIfAborted();
         if (!proposal || !snapshot) return;
@@ -369,15 +393,15 @@ export function createRouter(deps: RouterDeps): Router {
           const latest = deps.snapshot();
           const valid = !signal.aborted && active.get(sessionID) === controller && latest.revision === captured.revision && latest.routingAllowed && latest.config.mode === capturedMode && latest.config.feedback === capturedFeedback && entry.runtime.turn === capturedTurn && entry.runtime.forcedTier === capturedForce && entry.identity !== null && equal(entry.identity, selected.from) && equal(entry.stored.applied, selected.from) && event.model.providerID === selected.to.providerID && latest.config.providers.includes(selected.to.providerID) && indexOf(selected.to, latest) >= 0;
           if (!valid || result.kind === "invalidated") {
-            if (isCurrent()) deps.log({ at: new Date(now()).toISOString(), sessionID, kind: event.kind, source, phase: "decision", proposalID: selected.id, outcome: "invalidated" });
+            if (isCurrent()) deps.log({ at: new Date(now()).toISOString(), sessionID, kind: event.kind, source, phase: "decision", proposalID: selected.id, outcome: "invalidated", ...audit() });
             await clearPending(sessionID, entry); return;
           }
-          deps.log({ at: new Date(now()).toISOString(), sessionID, kind: event.kind, source, phase: "decision", proposalID: selected.id, outcome: result.kind, ...(result.kind === "accepted" ? { via: capturedFeedback === "confirmation" ? result.via : "automatic" } : {}) });
+          deps.log({ at: new Date(now()).toISOString(), sessionID, kind: event.kind, source, phase: "decision", proposalID: selected.id, outcome: result.kind, ...(result.kind === "accepted" ? { via: capturedFeedback === "confirmation" ? result.via : "automatic" } : {}), ...audit() });
           if (result.kind === "error") {
             await clearPending(sessionID, entry);
             signal.throwIfAborted();
             if (!isCurrent()) { states.delete(sessionID); return; }
-            serve(event, entry.runtime.index, sessionID, event.kind, "error", captured, { phase: "retained", outcome: "error", proposalID: selected.id });
+            serve(event, entry.runtime.index, sessionID, event.kind, "error", captured, { phase: "retained", outcome: "error", proposalID: selected.id, ...audit() });
             deps.emit({ sessionID, turn: capturedTurn, status: "error", from: selected.from, to: selected.to, reason: result.code });
             return;
           }
@@ -393,7 +417,7 @@ export function createRouter(deps: RouterDeps): Router {
             signal.throwIfAborted();
             if (!isCurrent()) { states.delete(sessionID); return; }
             entry.stored = saved;
-            serve(event, entry.runtime.index, sessionID, event.kind, "rejected", captured, { phase: "retained", outcome: "rejected", proposalID: selected.id });
+            serve(event, entry.runtime.index, sessionID, event.kind, "rejected", captured, { phase: "retained", outcome: "rejected", proposalID: selected.id, ...audit() });
             deps.emit({ sessionID, turn: capturedTurn, status: "rejected", from: selected.from, to: selected.to, reason: source });
             return;
           }
@@ -423,12 +447,12 @@ export function createRouter(deps: RouterDeps): Router {
           entry.stored = saved;
           if (routed) entry.runtime.lastRoutedTurn = capturedTurn;
           blocked.delete(sessionID);
-          deps.log({ at: new Date(now()).toISOString(), sessionID, kind: event.kind, source, phase: "selected", proposalID: selected.id, tier: selected.to.name, model: selected.to.model, variant: selected.to.variant, spendTodayUsd: Number(deps.ledger.snapshot(now()).todayUsd.toFixed(4)), ...(classifier ? { classifier, confidence } : {}) });
+          deps.log({ at: new Date(now()).toISOString(), sessionID, kind: event.kind, source, phase: "selected", proposalID: selected.id, tier: selected.to.name, model: selected.to.model, variant: selected.to.variant, spendTodayUsd: Number(deps.ledger.snapshot(now()).todayUsd.toFixed(4)), ...(classifier ? { classifier, confidence } : {}), ...audit() });
           deps.emit({ sessionID, turn: capturedTurn, status: "selected", from: selected.from, to: selected.to, reason: source });
         });
       } catch (error) {
         if (isCurrent()) {
-          deps.log({ at: new Date(now()).toISOString(), sessionID, kind: event.kind, source: "error", phase: "error", outcome: "error", ...(proposal ? { proposalID: proposal.id } : {}), message: "routing operation failed" });
+          deps.log({ at: new Date(now()).toISOString(), sessionID, kind: event.kind, source: "error", phase: "error", outcome: "error", ...(proposal ? { proposalID: proposal.id } : {}), message: "routing operation failed", ...audit() });
           if (proposal) deps.emit({ sessionID, turn: capturedTurn, status: "error", from: proposal.from, to: proposal.to, reason: modelMutated ? "selection_ambiguous" : "storage_or_transport_error" });
         }
       } finally {

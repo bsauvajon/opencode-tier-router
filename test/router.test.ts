@@ -15,15 +15,51 @@ const resolve = (sessionID: string, kind: string, id = "auto") => ({
 });
 
 test("remplace auto par le palier décidé", async () => {
-  const r = createRouter(fakeDeps({ jev: { index: 3, kind: "implement", confidence: 0.9, costUsd: 0 } }));
+  const r = createRouter(fakeDeps({ jev: { index: 3, kind: "implement", confidence: 0.9, costUsd: 0, reportedCostUsd: 0, tokens: null, costCapped: false } }));
   const event = resolve("ses_1", "primary");
   await r.onModelResolve(event as any);
   expect(event.model).toEqual({ providerID: "opencode-go", id: "qwen4-max", variant: "high" });
 });
 
+test("chaque décision journalisée porte le contexte d'audit", async () => {
+  const captured: Record<string, unknown>[] = [];
+  const r = createRouter(
+    fakeDeps({
+      jev: { index: 3, kind: "implement", confidence: 0.9, costUsd: 0, reportedCostUsd: 0, tokens: null, costCapped: false },
+      log: (entry) => captured.push(entry),
+    }),
+  );
+  await r.onModelResolve(resolve("ses_audit", "primary") as any);
+  const entry = captured.find((e) => e.tier === "pro" || e.phase === "selected");
+  expect(entry).toBeDefined();
+  expect(entry?.turn).toBe(0);
+  expect(entry?.taskKind).toBe("implement");
+  expect(entry?.classifier).toBe("jev");
+  expect(entry?.confidence).toBe(0.9);
+  expect(entry?.proposedTier).toBe("pro");
+  expect(entry?.proposedIndex).toBe(3);
+  expect(typeof entry?.contextTokens).toBe("number");
+  expect(typeof entry?.cachedTokens).toBe("number");
+  expect(entry).toHaveProperty("classifierCostUsd");
+  expect(entry).toHaveProperty("classifierTokens");
+});
+
+test("un prompt minuscule journalise des champs nuls", async () => {
+  const captured: Record<string, unknown>[] = [];
+  const r = createRouter(fakeDeps({ jev: null, prompt: "ok", log: (entry) => captured.push(entry) }));
+  await r.onModelResolve(resolve("ses_tiny", "primary") as any);
+  const entry = captured.find((e) => e.source === "tiny" || e.phase === "selected");
+  expect(entry).toBeDefined();
+  expect(entry?.taskKind).toBeNull();
+  expect(entry?.classifier).toBeNull();
+  expect(entry?.confidence).toBeNull();
+  expect(entry?.proposedTier).toBeNull();
+  expect(entry?.proposedIndex).toBeNull();
+});
+
 test("en shadow, sert le palier de repli et n'applique pas la décision", async () => {
   const r = createRouter(
-    fakeDeps({ jev: { index: 4, kind: "debug", confidence: 0.9, costUsd: 0 }, mode: "shadow" }),
+    fakeDeps({ jev: { index: 4, kind: "debug", confidence: 0.9, costUsd: 0, reportedCostUsd: 0, tokens: null, costCapped: false }, mode: "shadow" }),
   );
   const event = resolve("ses_2", "primary");
   await r.onModelResolve(event as any);
@@ -32,7 +68,7 @@ test("en shadow, sert le palier de repli et n'applique pas la décision", async 
 });
 
 test("ne touche jamais un modèle qui n'est pas auto", async () => {
-  const r = createRouter(fakeDeps({ jev: { index: 4, kind: "plan", confidence: 0.9, costUsd: 0 } }));
+  const r = createRouter(fakeDeps({ jev: { index: 4, kind: "plan", confidence: 0.9, costUsd: 0, reportedCostUsd: 0, tokens: null, costCapped: false } }));
   const event = resolve("ses_3", "primary", "kimi-k3.1-pro");
   await r.onModelResolve(event as any);
   expect(event.model).toEqual({ providerID: "opencode-go", id: "kimi-k3.1-pro" });
@@ -46,7 +82,7 @@ test("une panne Jev laisse la requête partir sur l'état courant", async () => 
 });
 
 test("compaction et generate vont au palier le moins cher", async () => {
-  const r = createRouter(fakeDeps({ jev: { index: 5, kind: "plan", confidence: 0.9, costUsd: 0 } }));
+  const r = createRouter(fakeDeps({ jev: { index: 5, kind: "plan", confidence: 0.9, costUsd: 0, reportedCostUsd: 0, tokens: null, costCapped: false } }));
   for (const kind of ["compaction", "generate"]) {
     const event = resolve(`ses_5_${kind}`, kind);
     await r.onModelResolve(event as any);
@@ -55,7 +91,7 @@ test("compaction et generate vont au palier le moins cher", async () => {
 });
 
 test("prompt très court : pas d'appel Jev", async () => {
-  const deps = fakeDeps({ jev: { index: 5, kind: "chat", confidence: 0.9, costUsd: 0 }, prompt: "" });
+  const deps = fakeDeps({ jev: { index: 5, kind: "chat", confidence: 0.9, costUsd: 0, reportedCostUsd: 0, tokens: null, costCapped: false }, prompt: "" });
   const r = createRouter(deps);
   await r.onModelResolve(resolve("ses_6", "primary") as any);
   expect(deps.calls).toBe(0);
@@ -65,7 +101,7 @@ test("écrit une décision exploitable dans le journal", async () => {
   const lines: string[] = [];
   const r = createRouter(
     fakeDeps({
-      jev: { index: 2, kind: "refactor", confidence: 0.7, costUsd: 0.0001 },
+      jev: { index: 2, kind: "refactor", confidence: 0.7, costUsd: 0.0001, reportedCostUsd: 0.0001, tokens: null, costCapped: false },
       log: (e) => lines.push(JSON.stringify(e)),
     }),
   );
@@ -83,7 +119,7 @@ test("écrit une décision exploitable dans le journal", async () => {
 });
 
 test("un forçage de palier est respecté puis libéré", async () => {
-  const r = createRouter(fakeDeps({ jev: { index: 0, kind: "chat", confidence: 0.9, costUsd: 0 } }));
+  const r = createRouter(fakeDeps({ jev: { index: 0, kind: "chat", confidence: 0.9, costUsd: 0, reportedCostUsd: 0, tokens: null, costCapped: false } }));
   r.setForced("ses_8", "max");
   const forced = resolve("ses_8", "primary");
   await r.onModelResolve(forced as any);
@@ -97,7 +133,7 @@ test("un forçage de palier est respecté puis libéré", async () => {
 });
 
 test("la continuation lit le dernier message utilisateur, pas la réponse de l'assistant", async () => {
-  const deps = fakeDeps({ jev: { index: 1, kind: "implement", confidence: 0.8, costUsd: 0 } });
+  const deps = fakeDeps({ jev: { index: 1, kind: "implement", confidence: 0.8, costUsd: 0, reportedCostUsd: 0, tokens: null, costCapped: false } });
   deps.readTurns = async () => [
     { role: "user" as const, text: "implémente le endpoint de paiement avec idempotence" },
     { role: "assistant" as const, text: "ok" },
@@ -110,7 +146,7 @@ test("la continuation lit le dernier message utilisateur, pas la réponse de l'a
 test("contexte illisible : garde le palier courant sans appeler Jev", async () => {
   const lines: string[] = [];
   const deps = fakeDeps({
-    jev: { index: 5, kind: "plan", confidence: 0.9, costUsd: 0 },
+    jev: { index: 5, kind: "plan", confidence: 0.9, costUsd: 0, reportedCostUsd: 0, tokens: null, costCapped: false },
     log: (e) => lines.push(JSON.stringify(e)),
   });
   deps.readTurns = async () => [];
@@ -123,12 +159,12 @@ test("contexte illisible : garde le palier courant sans appeler Jev", async () =
 });
 
 test("une descente n'est autorisée qu'au tour utilisateur suivant", async () => {
-  const deps = fakeDeps({ jev: { index: 4, kind: "debug", confidence: 0.9, costUsd: 0 } });
+  const deps = fakeDeps({ jev: { index: 4, kind: "debug", confidence: 0.9, costUsd: 0, reportedCostUsd: 0, tokens: null, costCapped: false } });
   const r = createRouter(deps);
   await r.onModelResolve(resolve("ses_11", "primary") as any);
   expect(r.status("ses_11")?.tier.name).toBe("strong");
 
-  deps.askJev = async () => ({ index: 0, kind: "chat", confidence: 0.9, costUsd: 0 });
+  deps.askJev = async () => ({ index: 0, kind: "chat", confidence: 0.9, costUsd: 0, reportedCostUsd: 0, tokens: null, costCapped: false });
   const sameTurn = resolve("ses_11", "primary");
   await r.onModelResolve(sameTurn as any);
   expect(sameTurn.model.id).not.toBe("glm-5.3-flash");
@@ -140,7 +176,7 @@ test("une descente n'est autorisée qu'au tour utilisateur suivant", async () =>
 });
 
 test("la garde de capacité lit le contexte réel du dernier pas", async () => {
-  const deps = fakeDeps({ jev: { index: 5, kind: "implement", confidence: 0.9, costUsd: 0 } });
+  const deps = fakeDeps({ jev: { index: 5, kind: "implement", confidence: 0.9, costUsd: 0, reportedCostUsd: 0, tokens: null, costCapped: false } });
   deps.usage = () => ({ contextTokens: 90_000, cachedTokens: 0, outputTokens: 200_000 });
   const r = createRouter(deps);
   const event = resolve("ses_12", "primary");
@@ -163,7 +199,7 @@ test("une décision heuristique est journalisée comme telle", async () => {
 });
 
 function gated() {
-  const deps = fakeDeps({ jev: { index: 3, kind: "implement", confidence: 0.9, costUsd: 0 } });
+  const deps = fakeDeps({ jev: { index: 3, kind: "implement", confidence: 0.9, costUsd: 0, reportedCostUsd: 0, tokens: null, costCapped: false } });
   const config = deps.config();
   config.feedback = "confirmation";
   let revision = 0;
@@ -295,7 +331,7 @@ test("arrêt pendant classification ignore résultat ou erreur tardive", async (
       started();
       return new Promise((resolve, reject) => {
         finish = () => outcome === "result"
-          ? resolve({ index: 3, kind: "implement", confidence: 1, costUsd: 0.001 })
+          ? resolve({ index: 3, kind: "implement", confidence: 1, costUsd: 0.001, reportedCostUsd: 0.001, tokens: null, costCapped: false })
           : reject(new Error("model not found"));
       });
     };

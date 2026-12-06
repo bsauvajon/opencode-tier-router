@@ -7,7 +7,8 @@ import { createConfirmation } from "./src/confirmation";
 import { CONFIG_PATH, openConfigStore } from "./src/configstore";
 import { createControl } from "./src/control";
 import { askJev, parseModel } from "./src/jev";
-import { createJsonlLogger, readDecisions } from "./src/log";
+import { createJsonlLogger, readCascadeDecisions, readRoutingDecisions } from "./src/log";
+import { createOutcomeTracker } from "./src/outcome";
 import { estimateStepCost, toTierInfos } from "./src/policy";
 import { createRouter, type Turn } from "./src/router";
 import { createSessionStateStore } from "./src/session-state";
@@ -117,6 +118,13 @@ export default Plugin.define({
     const lastStep = new Map<string, { input: number; output: number; cacheRead: number; cacheWrite: number }>();
     const stepModels = new Map<string, string>();
     const autoSessions = new Set<string>();
+    const lastAssistantMessage = new Map<string, string>();
+
+    const outcomeTracker = createOutcomeTracker({
+      log,
+      tiers: () => currentTiers,
+      now: () => Date.now(),
+    });
 
     const confirmation = createConfirmation({ location: ctx.location.directory, version: ctx.app.version, instanceID });
     yield* Effect.addFinalizer(() => attempt(() => confirmation.dispose()).pipe(Effect.ignore));
@@ -155,6 +163,9 @@ export default Plugin.define({
               return { ...result, answers: result.answers.map((answer) => answer.type === "choice" || answer.type === "score" ? { ...answer, probabilities: [...answer.probabilities] } : answer) };
             },
             config: store.current(),
+            log,
+            ledger,
+            now: () => Date.now(),
             onError: () => log({ at: new Date().toISOString(), source: "jev-error", message: "classifier request failed" }),
           },
           input,
@@ -191,6 +202,11 @@ export default Plugin.define({
       tiers: () => currentTiers,
       ledger,
       log,
+      spend: () => ledger.snapshot(),
+      onEscalated: (sessionID, model, variant) => {
+        const messageID = lastAssistantMessage.get(sessionID);
+        if (messageID) outcomeTracker.escalated({ assistantMessageID: messageID, model, variant: variant ?? undefined });
+      },
       decisions: async (request) => {
         const apiRequest = { ...request, model: Schema.decodeUnknownSync(Model.Ref)(request.model) } as Parameters<typeof ctx.experimental.generate.decisions>[0];
         const result = await Effect.runPromise(ctx.experimental.generate.decisions(apiRequest));
@@ -219,9 +235,8 @@ export default Plugin.define({
       models: modelOptions,
       checkTiers: tiersCheck,
       tiersFor: (config) => tiersFor(config).tiers,
-      decisions: () =>
-        readDecisions(store.current().decisionsLogPath, 60).filter((entry) => typeof entry.tier === "string").slice(0, 30),
-      cascadeDecisions: () => readDecisions(store.current().decisionsLogPath, 30),
+      decisions: () => readRoutingDecisions(store.current().decisionsLogPath, 30),
+      cascadeDecisions: () => readCascadeDecisions(store.current().decisionsLogPath, 30),
       probe: async () => {
         const started = Date.now();
         const model = parseModel(store.current().classifier.model);
@@ -267,6 +282,7 @@ export default Plugin.define({
       notify: async (sessionID, text) => {
         await Effect.runPromise(ctx.session.synthetic({ sessionID: sessionID as Parameters<typeof ctx.session.synthetic>[0]["sessionID"], text }));
       },
+      rate: async (sessionID, rating) => outcomeTracker.rate({ sessionID, rating }),
     });
     yield* ctx.command.transform((editor) => {
       editor.add({
@@ -326,20 +342,52 @@ export default Plugin.define({
             { providerID },
           );
         }
-        yield* ctx.session.hook("prompt", (event) => attempt((signal) => router.onPrompt(event, { signal })).pipe(Effect.orDie));
+        yield* ctx.session.hook("prompt", (event) => {
+          const promptText = (event as any)?.prompt?.text;
+          if (typeof promptText === "string" && autoSessions.has((event as any).sessionID)) {
+            outcomeTracker.prompt({ sessionID: (event as any).sessionID, text: promptText });
+          }
+          return attempt((signal) => router.onPrompt(event, { signal })).pipe(Effect.orDie);
+        });
       }
     }
 
-    yield* ctx.event.subscribe({ types: ["session.step.started", "session.step.ended"] }).pipe(
+    yield* ctx.event.subscribe({ types: ["session.step.started", "session.step.ended", "session.tool.called", "session.tool.failed"] }).pipe(
       Stream.runForEach((event) => Effect.sync(() => {
           const data = (event as any).data ?? {};
-          if ((event as any).type === "session.step.started") {
+          const type = (event as any).type;
+          if (type === "session.step.started") {
             if (typeof data.assistantMessageID === "string" && typeof data.model?.id === "string") {
               stepModels.set(data.assistantMessageID, data.model.id);
+              lastAssistantMessage.set(data.sessionID, data.assistantMessageID);
+              if (lastAssistantMessage.size > 512) {
+                const first = lastAssistantMessage.keys().next().value;
+                if (first !== undefined) lastAssistantMessage.delete(first);
+              }
+              if (autoSessions.has(data.sessionID)) {
+                outcomeTracker.started({
+                  sessionID: data.sessionID,
+                  assistantMessageID: data.assistantMessageID,
+                  model: data.model.id,
+                  variant: data.model.variant,
+                });
+              }
             }
             return;
           }
-          if (typeof data.assistantMessageID === "string") {
+          if (type === "session.tool.called") {
+            if (typeof data.assistantMessageID === "string" && autoSessions.has(data.sessionID)) {
+              outcomeTracker.toolCalled(data.assistantMessageID);
+            }
+            return;
+          }
+          if (type === "session.tool.failed") {
+            if (typeof data.assistantMessageID === "string" && autoSessions.has(data.sessionID)) {
+              outcomeTracker.toolFailed(data.assistantMessageID);
+            }
+            return;
+          }
+          if (type === "session.step.ended") {
             if (stepModels.size > 512) stepModels.clear();
             // On escalation the cascade recorded the corrected strong cost and
             // the hidden draft pass itself; the native record prices the step
@@ -363,6 +411,13 @@ export default Plugin.define({
                 : 0;
               const costUsd = reported > 0 ? reported : estimate;
               if (costUsd > 0) ledger.record({ id: data.assistantMessageID, at: Date.now(), costUsd });
+            }
+            if (typeof data.assistantMessageID === "string" && autoSessions.has(data.sessionID)) {
+              outcomeTracker.stepEnded({
+                sessionID: data.sessionID,
+                assistantMessageID: data.assistantMessageID,
+                finish: typeof data.finish === "string" ? data.finish : "unknown",
+              });
             }
           }
           if (typeof data.sessionID === "string") {

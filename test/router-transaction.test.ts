@@ -10,7 +10,7 @@ import type { RoutingEvent, StoredSession } from "../src/types";
 import { fakeDeps, TEST_FALLBACK_TIER, TEST_KIND_MINIMUM, TEST_TIERS } from "./helpers";
 
 function fixture() {
-  const base = fakeDeps({ jev: { index: 3, kind: "implement", confidence: 0.9, costUsd: 0 } });
+  const base = fakeDeps({ jev: { index: 3, kind: "implement", confidence: 0.9, costUsd: 0, reportedCostUsd: 0, tokens: null, costCapped: false } });
   const config = base.config();
   config.feedback = "confirmation";
   let revision = 0;
@@ -145,7 +145,7 @@ for (const stage of ["unchanged", "rejected", "error"] as const) {
       let release!: () => void; let started!: () => void;
       const ready = new Promise<void>((resolve) => { started = resolve; });
       const gate = () => new Promise<void>((resolve) => { release = resolve; started(); });
-      if (stage === "unchanged") h.deps.askJev = async () => ({ index: 0, kind: "chat", confidence: 1, costUsd: 0 });
+      if (stage === "unchanged") h.deps.askJev = async () => ({ index: 0, kind: "chat", confidence: 1, costUsd: 0, reportedCostUsd: 0, tokens: null, costCapped: false });
       if (stage === "rejected") h.deps.confirm = async () => ({ kind: "rejected" });
       if (stage === "error") {
         h.deps.confirm = async (_proposal, context) => { await context.recordFormID("frm_test"); return { kind: "error", code: "offline" }; };
@@ -175,7 +175,7 @@ for (const stage of ["unchanged", "rejected", "final"] as const) {
     const controller = new AbortController();
     let confirmations = 0;
     if (stage === "unchanged") {
-      h.deps.askJev = async () => ({ index: 0, kind: "chat", confidence: 1, costUsd: 0 });
+      h.deps.askJev = async () => ({ index: 0, kind: "chat", confidence: 1, costUsd: 0, reportedCostUsd: 0, tokens: null, costCapped: false });
     } else if (stage === "rejected") {
       h.deps.confirm = async () => { confirmations++; return { kind: "rejected" }; };
     }
@@ -306,7 +306,7 @@ test("refusal survives config store restart but changed config, turn or target p
 test("all refused targets survive restart and are cleared when the turn or configuration changes", async () => {
   const h = fixture(); let index = 3;
   const proposals: string[] = [];
-  h.deps.askJev = async () => ({ index, kind: "chat", confidence: 1, costUsd: 0 });
+  h.deps.askJev = async () => ({ index, kind: "chat", confidence: 1, costUsd: 0, reportedCostUsd: 0, tokens: null, costCapped: false });
   h.deps.confirm = async (proposal) => { proposals.push(proposal.to.name); return { kind: "rejected" }; };
   await createRouter(h.deps).onModelResolve(request("multi-refusal"));
   index = 5; await createRouter(h.deps).onModelResolve(request("multi-refusal"));
@@ -328,7 +328,7 @@ test("all refused targets survive restart and are cleared when the turn or confi
 
 test("a fingerprint-based legacy refusal is retained when a second target is rejected", async () => {
   const h = fixture(); let index = 3; const proposals: string[] = [];
-  h.deps.askJev = async () => ({ index, kind: "chat", confidence: 1, costUsd: 0 });
+  h.deps.askJev = async () => ({ index, kind: "chat", confidence: 1, costUsd: 0, reportedCostUsd: 0, tokens: null, costCapped: false });
   h.deps.confirm = async (proposal) => { proposals.push(proposal.to.name); return { kind: "rejected" }; };
   await createRouter(h.deps).onModelResolve(request("legacy-multiple"));
   const saved = (await h.store.load("legacy-multiple"))!;
@@ -501,7 +501,7 @@ test("unchanged routed decision prevents another downgrade in the same turn afte
   h.config.feedback = "information";
   await h.store.save("sticky-turn", { version: 1, applied: { name: "pro", providerID: "opencode-go", model: "qwen4-max", variant: "high" }, configRevision: 0, turn: 1 });
   let index = 3;
-  h.deps.askJev = async () => ({ index, kind: "chat", confidence: 1, costUsd: 0 });
+  h.deps.askJev = async () => ({ index, kind: "chat", confidence: 1, costUsd: 0, reportedCostUsd: 0, tokens: null, costCapped: false });
   const router = createRouter(h.deps);
   const first = request("sticky-turn");
   await router.onModelResolve(first);
@@ -615,7 +615,7 @@ test("tier-only and variant-only differences require confirmation", async () => 
   for (const change of [{ name: "other-tier", variant: "low" }, { name: "quick", variant: "high" }]) {
     const h = fixture();
     h.config.tiers[1] = { ...h.config.tiers[0], ...change };
-    h.deps.askJev = async () => ({ index: 1, kind: "chat", confidence: 1, costUsd: 0 });
+    h.deps.askJev = async () => ({ index: 1, kind: "chat", confidence: 1, costUsd: 0, reportedCostUsd: 0, tokens: null, costCapped: false });
     const proposals: Proposal[] = [];
     h.deps.confirm = async (proposal) => { proposals.push(proposal); return { kind: "rejected" }; };
     await createRouter(h.deps).onModelResolve(request("different"));
@@ -635,7 +635,7 @@ test("refusing budget downgrade or capacity upgrade retains current model", asyn
       h.deps.ledger = { ...h.deps.ledger, snapshot: () => ({ todayUsd: 2, monthUsd: 2 }) };
     } else {
       h.deps.usage = () => ({ contextTokens: 90_000, cachedTokens: 0, outputTokens: 200_000 });
-      h.deps.askJev = async () => ({ index: 5, kind: "implement", confidence: 1, costUsd: 0 });
+      h.deps.askJev = async () => ({ index: 5, kind: "implement", confidence: 1, costUsd: 0, reportedCostUsd: 0, tokens: null, costCapped: false });
     }
     const event = request(reason);
     await createRouter(h.deps).onModelResolve(event);

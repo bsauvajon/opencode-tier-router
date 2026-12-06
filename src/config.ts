@@ -111,6 +111,8 @@ export function parseConfigObject(options: unknown): RouterConfig {
           "classifier.confidenceThreshold",
           0.34,
         ),
+        maxCostUsd: numberOr(classifier.maxCostUsd, "classifier.maxCostUsd", 0.01),
+        estimatedUsdPerCall: optionalNumber(classifier.estimatedUsdPerCall, "classifier.estimatedUsdPerCall"),
       },
       kindMinimumTier,
       budget: {

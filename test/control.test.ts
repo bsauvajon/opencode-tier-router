@@ -4,7 +4,7 @@ import { createControl, formatStatus } from "../src/control";
 import { createRouter } from "../src/router";
 import { fakeDeps } from "./helpers";
 
-const router = () => createRouter(fakeDeps({ jev: { index: 0, kind: "chat", confidence: 0.9, costUsd: 0 } }));
+const router = () => createRouter(fakeDeps({ jev: { index: 0, kind: "chat", confidence: 0.9, costUsd: 0, reportedCostUsd: 0, tokens: null, costCapped: false } }));
 
 test("le statut affiche palier, mode et dépense du jour", () => {
   const s = formatStatus({
@@ -31,19 +31,19 @@ test("en shadow, le statut montre aussi la décision non appliquée", () => {
 });
 
 test("forcer un palier inconnu renvoie une erreur lisible", async () => {
-  const c = createControl({ router: router(), config: parseConfig({}).config, notify: async () => {} });
+  const c = createControl({ router: router(), config: parseConfig({}).config, notify: async () => {}, rate: async () => true });
   await expect(c.tool.execute({ tier: "nope" }, { sessionID: "ses_1" })).rejects.toThrow(/unknown tier/);
 });
 
 test("forcer null libère le forçage", async () => {
-  const c = createControl({ router: router(), config: parseConfig({}).config, notify: async () => {} });
+  const c = createControl({ router: router(), config: parseConfig({}).config, notify: async () => {}, rate: async () => true });
   const result = await c.tool.execute({ tier: null }, { sessionID: "ses_1" });
   expect(result.content).toContain("released");
 });
 
 test("forcer un palier connu le transmet au routeur", async () => {
   const r = router();
-  const c = createControl({ router: r, config: parseConfig({}).config, notify: async () => {} });
+  const c = createControl({ router: r, config: parseConfig({}).config, notify: async () => {}, rate: async () => true });
   const result = await c.tool.execute({ tier: "max" }, { sessionID: "ses_1" });
   expect(result.content).toContain("max");
   await r.onModelResolve({
@@ -60,7 +60,7 @@ test("outil attend la persistance et décrit une demande, pas une application", 
   let done = false;
   let answered = false;
   r.setForced = async () => { await new Promise<void>((resolve) => { release = resolve; }); done = true; };
-  const c = createControl({ router: r, config: parseConfig({}).config, notify: async () => {} });
+  const c = createControl({ router: r, config: parseConfig({}).config, notify: async () => {}, rate: async () => true });
   const operation = c.tool.execute({ tier: "max" }, { sessionID: "ses_wait" });
   void operation.then(() => { answered = true; });
   await Promise.resolve();
@@ -70,4 +70,54 @@ test("outil attend la persistance et décrit une demande, pas une application", 
   const result = await operation;
   expect(done).toBe(true);
   expect(result.content).toMatch(/request|requested|enregistr/i);
+});
+
+test("rate 4 appelle deps.rate avec 4", async () => {
+  const calls: number[] = [];
+  const c = createControl({ router: router(), config: parseConfig({}).config, notify: async () => {}, rate: async (_id, n) => { calls.push(n); return true; } });
+  await c.command.execute({ sessionID: "ses_1", prompt: { text: "rate 4" } });
+  expect(calls).toEqual([4]);
+});
+
+test("rate 0 notifie l'usage et n'appelle pas deps.rate", async () => {
+  const calls: number[] = [];
+  const notices: string[] = [];
+  const c = createControl({ router: router(), config: parseConfig({}).config, notify: async (_id, text) => { notices.push(text); }, rate: async (_id, n) => { calls.push(n); return true; } });
+  await c.command.execute({ sessionID: "ses_1", prompt: { text: "rate 0" } });
+  expect(calls).toEqual([]);
+  expect(notices.join(" ")).toContain("usage");
+});
+
+test("rate abc notifie l'usage et n'appelle pas deps.rate", async () => {
+  const calls: number[] = [];
+  const notices: string[] = [];
+  const c = createControl({ router: router(), config: parseConfig({}).config, notify: async (_id, text) => { notices.push(text); }, rate: async (_id, n) => { calls.push(n); return true; } });
+  await c.command.execute({ sessionID: "ses_1", prompt: { text: "rate abc" } });
+  expect(calls).toEqual([]);
+  expect(notices.join(" ")).toContain("usage");
+});
+
+test("rate 6 notifie l'usage et n'appelle pas deps.rate", async () => {
+  const calls: number[] = [];
+  const notices: string[] = [];
+  const c = createControl({ router: router(), config: parseConfig({}).config, notify: async (_id, text) => { notices.push(text); }, rate: async (_id, n) => { calls.push(n); return true; } });
+  await c.command.execute({ sessionID: "ses_1", prompt: { text: "rate 6" } });
+  expect(calls).toEqual([]);
+  expect(notices.join(" ")).toContain("usage");
+});
+
+test("rate sans message connu notifie qu'aucune décision n'est à noter", async () => {
+  const calls: number[] = [];
+  const notices: string[] = [];
+  const c = createControl({ router: router(), config: parseConfig({}).config, notify: async (_id, text) => { notices.push(text); }, rate: async () => false });
+  await c.command.execute({ sessionID: "ses_1", prompt: { text: "rate 4" } });
+  expect(calls).toEqual([]);
+  expect(notices.join(" ")).toContain("aucune décision");
+});
+
+test("sans argument, la commande garde le comportement de statut", async () => {
+  const notices: string[] = [];
+  const c = createControl({ router: router(), config: parseConfig({}).config, notify: async (_id, text) => { notices.push(text); }, rate: async () => true });
+  await c.command.execute({ sessionID: "ses_1", prompt: { text: "" } });
+  expect(notices.length).toBe(1);
 });

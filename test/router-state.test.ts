@@ -70,7 +70,7 @@ test("removed or changed selected identity blocks instead of substituting", asyn
   }
   expect(lines.filter((line) => line.source === "identity_missing")).toEqual([expect.objectContaining({ sessionID: "missing", tier: "pro", model: "qwen4-max", variant: "high" })]);
   const notices: string[] = [];
-  const control = createControl({ router, config: h.config, notify: async (_id, text) => { notices.push(text); } });
+  const control = createControl({ router, config: h.config, notify: async (_id, text) => { notices.push(text); }, rate: async () => true });
   await control.command.execute({ sessionID: "missing", prompt: { text: "" } });
   expect(notices[0]).toMatch(/unavailable|missing/i);
   expect(notices[0]).toContain("qwen4-max");
@@ -88,7 +88,7 @@ test("command does not claim no routed request before a persisted session is loa
   await h.stateStore.save("not-loaded", original);
   h.config.tiers = h.config.tiers.filter((tier) => tier.name !== "pro");
   const notices: string[] = [];
-  const control = createControl({ router: createRouter(h.deps), config: h.config, notify: async (_id, text) => { notices.push(text); } });
+  const control = createControl({ router: createRouter(h.deps), config: h.config, notify: async (_id, text) => { notices.push(text); }, rate: async () => true });
   await control.command.execute({ sessionID: "not-loaded", prompt: { text: "" } });
   expect(notices[0]).not.toContain("no routed request yet");
   expect(notices[0]).toMatch(/status.*available/i);
@@ -312,7 +312,7 @@ test("removing the newly checkpointed identity blocks without substituting anoth
   const h = fixture();
   await h.stateStore.save("removed-durable", stored(pro));
   h.deps.readTurns = async () => [{ role: "user", text: "please implement this longer change" }];
-  h.deps.askJev = async () => ({ index: 4, kind: "debug", confidence: 0.9, costUsd: 0 });
+  h.deps.askJev = async () => ({ index: 4, kind: "debug", confidence: 0.9, costUsd: 0, reportedCostUsd: 0, tokens: null, costCapped: false });
   const router = createRouter(h.deps);
   const first = event("removed-durable");
   await router.onModelResolve(first);

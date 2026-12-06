@@ -17,6 +17,7 @@ export interface ControlDeps {
   router: Router;
   config: RouterConfig;
   notify: (sessionID: string, text: string) => Promise<void>;
+  rate: (sessionID: string, rating: number) => Promise<boolean>;
 }
 
 export interface Control {
@@ -42,11 +43,25 @@ export function createControl(deps: ControlDeps): Control {
   return {
     command: {
       name: "tier-router",
-      description: "Show the active routing tier, mode and spend; /tier-router last shows the last decision",
-      async execute({ sessionID }) {
+      description: "Show the active routing tier, mode and spend; /tier-router rate <1-5> records a quality rating",
+      async execute({ sessionID, prompt }) {
+        const text = (prompt?.text ?? "").trim();
+        const match = text.match(/^rate(?:\s+(\S+))?$/i);
+        if (match) {
+          const raw = match[1];
+          const rating = raw !== undefined ? Number(raw) : NaN;
+          if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+            await deps.notify(sessionID, "tier-router: usage /tier-router rate <1-5>");
+            return;
+          }
+          const saved = await deps.rate(sessionID, rating);
+          if (saved) await deps.notify(sessionID, `tier-router: note ${rating}/5 enregistrée`);
+          else await deps.notify(sessionID, "tier-router: aucune décision à noter pour cette session");
+          return;
+        }
         const status = deps.router.status(sessionID);
-        const text = status ? formatStatus(status) : "tier-router: no routing status available in this session";
-        await deps.notify(sessionID, text);
+        const rendered = status ? formatStatus(status) : "tier-router: no routing status available in this session";
+        await deps.notify(sessionID, rendered);
       },
     },
     tool: {

@@ -18,7 +18,7 @@ test("RPC host identity declares read-only nonce contract", () => {
 const setup = async (overrides: Partial<HandlerDeps> = {}) => {
   const path = join(mkdtempSync(join(tmpdir(), "tr-rpc-")), "config.json");
   const store = await openConfigStore({ path, options: {} });
-  const base = fakeDeps({ jev: { index: 2, kind: "implement", confidence: 0.9, costUsd: 0 } });
+  const base = fakeDeps({ jev: { index: 2, kind: "implement", confidence: 0.9, costUsd: 0, reportedCostUsd: 0, tokens: null, costCapped: false } });
   const router = createRouter(base);
   await router.onModelResolve({
     sessionID: "ses_rpc",
