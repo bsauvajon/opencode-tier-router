@@ -3,7 +3,7 @@
 Date: 2026-12-02
 
 > **Superseded on 2026-12-06** by `2026-12-06-npm-release-design.md`: the package is now
-> published on npm as `@bsauvajon/opencode-tier-router` and `private: true` is gone. The
+> published on npm as `opencode-tier-router` and `private: true` is gone. The
 > CI and archive parts below still apply; the "no npm publication" decisions do not.
 
 ## Context

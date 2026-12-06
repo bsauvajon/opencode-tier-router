@@ -13,7 +13,11 @@ Goal: publish the plugin on npm so that installation is a single
 
 ## Decisions
 
-- Package name: `@bsauvajon/opencode-tier-router` (scoped, public).
+- Package name: `opencode-tier-router` (unscoped, public). The first choice was the
+  scoped `@bsauvajon/opencode-tier-router`, but that scope belongs to an npm account
+  whose email could not be verified (`npm org ls bsauvajon` → owner `bsauvajon`,
+  publisher logged in as `bsauvajon38`), and npm refuses the publish with
+  `404 … or you do not have permission`. The unscoped name was free on the registry.
 - `private: true` removed; `publishConfig.access: "public"`.
 - MIT `LICENSE` added; `license` field set.
 - `files`: `index.ts`, `src`, `dist`, `README.md`, `LICENSE`. Tests, docs, workflows,
@@ -100,7 +104,7 @@ development, and a `Releasing` section with the bootstrap sequence.
 
 ## Out of scope
 
-- Scoped packages other than `@bsauvajon`.
+- Scoped packages (`@bsauvajon/…` needs a verified npm account owning that scope).
 - Staged publishing (`npm stage publish`) and dist-tag management.
 - Automated version bump: `package.json` is edited by hand before tagging.
 - Publishing the GUI bundle as a separate artifact.
