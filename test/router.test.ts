@@ -21,6 +21,40 @@ test("remplace auto par le palier décidé", async () => {
   expect(event.model).toEqual({ providerID: "opencode-go", id: "qwen4-max", variant: "high" });
 });
 
+test("chaque décision journalisée porte le contexte d'audit", async () => {
+  const captured: Record<string, unknown>[] = [];
+  const r = createRouter(
+    fakeDeps({
+      jev: { index: 3, kind: "implement", confidence: 0.9, costUsd: 0 },
+      log: (entry) => captured.push(entry),
+    }),
+  );
+  await r.onModelResolve(resolve("ses_audit", "primary") as any);
+  const entry = captured.find((e) => e.tier === "pro" || e.phase === "selected");
+  expect(entry).toBeDefined();
+  expect(entry?.turn).toBe(0);
+  expect(entry?.taskKind).toBe("implement");
+  expect(entry?.classifier).toBe("jev");
+  expect(entry?.confidence).toBe(0.9);
+  expect(entry?.proposedTier).toBe("pro");
+  expect(entry?.proposedIndex).toBe(3);
+  expect(typeof entry?.contextTokens).toBe("number");
+  expect(typeof entry?.cachedTokens).toBe("number");
+});
+
+test("un prompt minuscule journalise des champs nuls", async () => {
+  const captured: Record<string, unknown>[] = [];
+  const r = createRouter(fakeDeps({ jev: null, prompt: "ok", log: (entry) => captured.push(entry) }));
+  await r.onModelResolve(resolve("ses_tiny", "primary") as any);
+  const entry = captured.find((e) => e.source === "tiny" || e.phase === "selected");
+  expect(entry).toBeDefined();
+  expect(entry?.taskKind).toBeNull();
+  expect(entry?.classifier).toBeNull();
+  expect(entry?.confidence).toBeNull();
+  expect(entry?.proposedTier).toBeNull();
+  expect(entry?.proposedIndex).toBeNull();
+});
+
 test("en shadow, sert le palier de repli et n'applique pas la décision", async () => {
   const r = createRouter(
     fakeDeps({ jev: { index: 4, kind: "debug", confidence: 0.9, costUsd: 0 }, mode: "shadow" }),
