@@ -318,9 +318,10 @@ test("plugin libÃ¨re le routeur quand un prompt interrompt un classifieur bloquÃ
   const home = mkdtempSync(join(tmpdir(), "abort-test-"));
   const script = `
     import plugin from './index.ts';
+    import { DEFAULT_SOURCE_MODEL_ID } from './src/config';
     import { Effect, Exit, Scope, Stream } from 'effect';
     const hooks = new Map(), values = new Map();
-    const source = { providerID: 'opencode-go', modelID: 'glm-5.3-flash', variants: [], cost: [{ input: 1, output: 1 }], limit: { context: 100000, output: 10000 } };
+    const source = { providerID: 'opencode-go', modelID: DEFAULT_SOURCE_MODEL_ID, variants: [], cost: [{ input: 1, output: 1 }], limit: { context: 100000, output: 10000 } };
     let started, release;
     const ready = new Promise((resolve) => { started = resolve; });
     const decision = new Promise((resolve) => { release = resolve; });

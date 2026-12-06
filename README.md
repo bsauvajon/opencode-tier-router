@@ -54,7 +54,28 @@ See `docs/faisabilite-cascade.md` and the design spec under
 
 ## Installation
 
-### From a release
+### From npm (recommended)
+
+```bash
+opencode plugin add @bsauvajon/opencode-tier-router
+```
+
+or by hand in `~/.config/opencode/opencode.json`:
+
+```jsonc
+{ "plugins": ["@bsauvajon/opencode-tier-router"] }
+```
+
+OpenCode installs the package and its dependencies itself: no clone, no `bun install`.
+A bare name stays on the version it installed; run `opencode plugin update` to move to
+the latest release, or pin it (`"@bsauvajon/opencode-tier-router@0.1.0"`, or
+`"@bsauvajon/opencode-tier-router@^0.1.0"` to follow patches).
+
+If you previously used the development symlink, remove it first with
+`rm ~/.config/opencode/plugins/tier-router` (this deletes only the link, not the
+checkout it points to) and drop the `./plugins/tier-router` entry from `plugins`.
+
+### From a release archive
 
 Download `opencode-tier-router-vX.Y.Z.tar.gz` from the repository releases, then:
 
@@ -71,9 +92,7 @@ Download `opencode-tier-router-vX.Y.Z.tar.gz` from the repository releases, then
 )
 ```
 
-If you previously used the development symlink, remove it first with
-`rm ~/.config/opencode/plugins/tier-router`; this deletes only the link, not
-the checkout it points to.
+If you previously used the development symlink, remove it first (see above).
 
 then in `~/.config/opencode/opencode.json`:
 
@@ -88,7 +107,7 @@ bun install
 ln -s "$PWD" ~/.config/opencode/plugins/tier-router
 ```
 
-Use the same `plugins` entry as above.
+Use the same `plugins` entry as the archive install.
 
 Select `opencode-go/auto` as the model afterwards. Check that the plugin loaded
 with `opencode models | grep opencode-go/auto`.
@@ -147,17 +166,18 @@ build step of its own; `bun test` compares its content with a fresh in-memory bu
 
 | tier | model | variant | $/M in → out | cache read | ctx / out |
 | --- | --- | --- | --- | --- | --- |
-| `quick` | glm-5.3-flash | `low` | 0.15 → 0.50 | 0.03 | 1M / 131k |
-| `light` | deepseek-v4.1-flash | `low` | 0.15 → 0.60 | 0.003 | 1M / 384k |
-| `standard` | mimo-v2.6-pro | — | 0.435 → 0.87 | 0.0036 | 1M / 131k |
-| `pro` | qwen4-max | `high` | 1.50 → 4.50 | 0.075 | 1M / 262k |
-| `strong` | kimi-k3.1-pro | `high` | 2 → 10 | 0.20 | 1M / 1M |
-| `max` | gemini-4-argon | `high` | 4 → 20 | 0.20 | 1M / 65k |
+| `quick` | beam-contributor | `low` | 0 → 0 | 0 | 1M / 131k |
+| `light` | hy4-flash | `none` | 0.07 → 0.281 | 0.003 | 1M / 65k |
+| `standard` | deepseek-v4.1-flash | `high` | 0.15 → 0.60 | 0.003 | 1M / 384k |
+| `pro` | minimax-m4 | `high` | 0.80 → 3.10 | 0.05 | 1M / 262k |
+| `strong` | qwen4-max | `high` | 1.50 → 4.50 | 0.075 | 1M / 262k |
+| `max` | kimi-k3.1-pro | `max` | 2 → 10 | 0.20 | 1M / 1M |
 
-`quick` and `light` cost the same but are specialised: glm for multimodal input
-and long outputs, deepseek for everyday text with a 10× cheaper cache.
-`standard` (mimo) breaks the 0.15 → 1.50 cliff between deepseek and qwen. `max`
-is not a superset: gemini outputs at most 65k tokens, kimi 1M.
+`quick` (beam-contributor) bills 0 and keeps a 131k output. `light` (hy4-flash) is
+the cheapest paid text tier but caps output at 65k. `standard` raises that cap to
+384k for the same cache price. `pro` (minimax-m4) doubles the output cap to 262k
+before `strong` flips to the qwen price. `max` (kimi) is not a superset in price
+but removes the output cap: 1M tokens.
 
 The settings screen checks tier edits against the live catalogue before saving.
 With fewer than 2 usable tiers, multi-tier routing is inactive. If the source
@@ -176,14 +196,14 @@ tier is not silently replaced.
 | `classifier.timeoutMs` | `900` | Total classifier budget. |
 | `classifier.minPromptChars` | `12` | Below this, no routing. |
 | `classifier.confidenceThreshold` | `0.34` | Below this, the current tier is kept. |
-| `kindMinimumTier` | `plan/review → pro`, `debug/implement → standard` | Floor per task kind. |
+| `kindMinimumTier` | `plan/review/refactor → pro`, `debug/implement/explain → standard`, `chat → quick` | Floor per task kind. |
 | `budget.dailyUsd` / `monthlyUsd` | — | Machine-wide caps (every project, every session). |
 | `budget.softRatio` / `hardRatio` | `0.7` / `0.9` | Budget thresholds influence the proposed tier; confirmation can keep the current tier. |
 | `cache.minTokens` | `20000` | Below this, the cache guard is ignored. |
 | `cache.minTierDelta` | `1` | Minimum tier gap before a change is accepted with a warm cache. |
 | `cache.maxPenaltyUsd` | `0.05` | Minimum saving required to change with a warm cache. |
 | `downgradeDelta` | `1` | Minimum accepted drop, and only on the next user turn. |
-| `fallbackTier` | `"quick"` | Tier served until a decision has been taken. |
+| `fallbackTier` | `"standard"` | Tier served until a decision has been taken. |
 | — | `~/.local/share/opencode/tier-router/decisions.jsonl` | Decision log (metadata only), fixed. |
 | — | `~/.local/share/opencode/tier-router/spend.jsonl` | Spend ledger, fixed. |
 
@@ -336,3 +356,29 @@ bun install
 bun test
 bunx tsc --noEmit
 ```
+
+`bun test` also packs the npm tarball (`npm pack --dry-run`) and checks that every
+plugin part is inside and that tests, docs and tooling stay out, so a broken `files`
+list fails before a tag is pushed. npm must be on the `PATH` for that check; CI pins
+Node 24.
+
+### Releasing
+
+1. Bump `version` in `package.json` and merge to `main`.
+2. `git tag v<version> && git push origin v<version>`.
+
+The `Release` workflow then checks the tag against `package.json`, re-runs typecheck,
+tests and the bundle freshness check in a job without publish rights, then publishes to
+npm through trusted publishing (OIDC: no token in the repository) and creates the GitHub
+release with the source archive. A version already on npm and an existing GitHub release
+are skipped, so the workflow can be re-run.
+
+The very first publish of a new package cannot use trusted publishing: npm requires the
+package to exist before a trusted publisher can be attached. Publish `0.1.0` once by
+hand (`npm publish --access public`, npm login with 2FA), then add the trusted
+publisher on npmjs.com — GitHub Actions, user `bsauvajon`, repository
+`opencode-tier-router`, workflow filename `release.yml`, with `npm publish` allowed.
+A new trusted publisher must complete its first successful publish within 2 days: the
+`v0.1.0` tag does not count (that version is already on npm, so the workflow skips it),
+so publish the next version through the workflow within 2 days or the configuration
+expires and has to be created again.

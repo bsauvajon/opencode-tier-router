@@ -404,9 +404,10 @@ test("actual plugin snapshot routes fresh session to synthetic source fallback",
   const home = mkdtempSync(join(tmpdir(), "fallback-test-"));
   const script = `
     import plugin from './index.ts';
+    import { DEFAULT_SOURCE_MODEL_ID } from './src/config';
     import { Effect, Exit, Scope, Stream } from 'effect';
     const hooks = new Map(), values = new Map();
-    const source = { providerID: 'opencode-go', modelID: 'glm-5.3-flash', variants: [], cost: [{ input: 1, output: 1 }], limit: { context: 100000, output: 10000 } };
+    const source = { providerID: 'opencode-go', modelID: DEFAULT_SOURCE_MODEL_ID, variants: [], cost: [{ input: 1, output: 1 }], limit: { context: 100000, output: 10000 } };
     const ctx = {
       app: { version: 'test' }, location: { directory: process.cwd() }, options: {},
       model: { list: () => Effect.succeed({ data: [source] }), transform: (fn) => Effect.sync(() => fn({ get: () => source, update: () => {} })) },
@@ -431,8 +432,8 @@ test("actual plugin snapshot routes fresh session to synthetic source fallback",
     const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
     expect({ code, stderr }).toEqual({ code: 0, stderr: "" });
     const result: { model: { id: string }; state?: { applied: AppliedTier }; existing: { id: string } } = JSON.parse(stdout);
-    expect(result.model.id).toBe("glm-5.3-flash");
-    expect(result.state?.applied).toEqual({ name: "fallback", providerID: "opencode-go", model: "glm-5.3-flash", variant: null });
+    expect(result.model.id).toBe("beam-contributor");
+    expect(result.state?.applied).toEqual({ name: "fallback", providerID: "opencode-go", model: "beam-contributor", variant: null });
     expect(result.existing.id).toBe("auto");
   } finally {
     rmSync(home, { recursive: true, force: true });

@@ -3,6 +3,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect, Exit, Queue, Scope, Stream } from "effect";
+import { DEFAULT_SOURCE_MODEL_ID } from "../src/config";
+import { TEST_FALLBACK_TIER, TEST_KIND_MINIMUM, TEST_TIERS } from "./helpers";
 
 if (!process.env.TIER_ROUTER_INTEGRATION_CHILD) {
   test("plugin Effect integration in an isolated home", async () => {
@@ -27,7 +29,7 @@ if (!process.env.TIER_ROUTER_INTEGRATION_CHILD) {
   async function setup(options: RuntimeOptions = {}) {
     const { defaultsJson, CONFIG_PATH } = await import("../src/configstore");
     mkdirSync(join(process.env.HOME!, ".local/share/opencode/tier-router"), { recursive: true });
-    writeFileSync(CONFIG_PATH, options.invalid ? '{"password":SECRET_TEST_VALUE}' : JSON.stringify({ ...defaultsJson(), feedback: options.confirmation ? "confirmation" : "information" }));
+    writeFileSync(CONFIG_PATH, options.invalid ? '{"password":SECRET_TEST_VALUE}' : JSON.stringify({ ...defaultsJson(), tiers: TEST_TIERS, kindMinimumTier: TEST_KIND_MINIMUM, fallbackTier: TEST_FALLBACK_TIER, feedback: options.confirmation ? "confirmation" : "information" }));
     const plugin = (await import("../index")).default;
     const scope = await Effect.runPromise(Scope.make());
     const inputEvents = await Effect.runPromise(Queue.unbounded<any>());
@@ -75,7 +77,7 @@ if (!process.env.TIER_ROUTER_INTEGRATION_CHILD) {
     let operationSignal: AbortSignal | undefined;
     const gateEntered = new Promise<void>((resolve) => { entered = resolve; });
     const wait = (signal: AbortSignal) => new Promise<void>((resolve) => { operationSignal = signal; release = resolve; entered(); });
-    const models = ["glm-5.3-flash", "deepseek-v4.1-flash", "mimo-v2.6-pro", "qwen4-max", "kimi-k3.1-pro", "gemini-4-argon"].map((modelID) => ({
+    const models = [...new Set([DEFAULT_SOURCE_MODEL_ID, ...TEST_TIERS.map((tier) => tier.model)])].map((modelID) => ({
       providerID: "opencode-go", modelID, variants: [{ id: "low" }, { id: "high" }],
       cost: [{ input: 1, output: 1, cache: { read: 0, write: 0 } }], limit: { context: 1_000_000, output: 16_000 },
     }));

@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { DEFAULT_TIERS, parseConfigObject } from "./config";
+import { DEFAULT_FALLBACK_TIER, DEFAULT_KIND_MINIMUM, DEFAULT_TIERS, parseConfigObject } from "./config";
 import type { RouterConfig } from "./types";
 
 export const CONFIG_DIR = join(homedir(), ".local", "share", "opencode", "tier-router");
@@ -30,11 +30,11 @@ export function defaultsJson(): Record<string, unknown> {
       minPromptChars: 12,
       confidenceThreshold: 0.34,
     },
-    kindMinimumTier: { plan: "pro", review: "pro", debug: "standard", implement: "standard" },
+    kindMinimumTier: { ...DEFAULT_KIND_MINIMUM },
     budget: { softRatio: 0.7, hardRatio: 0.9 },
     cache: { minTokens: 20_000, minTierDelta: 1, maxPenaltyUsd: 0.05 },
     downgradeDelta: 1,
-    fallbackTier: "quick",
+    fallbackTier: DEFAULT_FALLBACK_TIER,
     cascade: { mode: "off", targetTier: "pro", gateThreshold: 0.5, gateTimeoutMs: 1_500, fetchTimeoutMs: 30_000 },
   };
 }
