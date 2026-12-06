@@ -155,6 +155,9 @@ export default Plugin.define({
               return { ...result, answers: result.answers.map((answer) => answer.type === "choice" || answer.type === "score" ? { ...answer, probabilities: [...answer.probabilities] } : answer) };
             },
             config: store.current(),
+            log,
+            ledger,
+            now: () => Date.now(),
             onError: () => log({ at: new Date().toISOString(), source: "jev-error", message: "classifier request failed" }),
           },
           input,

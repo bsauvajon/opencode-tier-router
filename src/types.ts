@@ -42,6 +42,8 @@ export interface RouterConfig {
     timeoutMs: number;
     minPromptChars: number;
     confidenceThreshold: number;
+    maxCostUsd: number;
+    estimatedUsdPerCall?: number;
   };
   kindMinimumTier: Partial<Record<TaskKind, string>>;
   budget: {

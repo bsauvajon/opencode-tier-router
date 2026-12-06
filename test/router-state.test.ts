@@ -312,7 +312,7 @@ test("removing the newly checkpointed identity blocks without substituting anoth
   const h = fixture();
   await h.stateStore.save("removed-durable", stored(pro));
   h.deps.readTurns = async () => [{ role: "user", text: "please implement this longer change" }];
-  h.deps.askJev = async () => ({ index: 4, kind: "debug", confidence: 0.9, costUsd: 0 });
+  h.deps.askJev = async () => ({ index: 4, kind: "debug", confidence: 0.9, costUsd: 0, reportedCostUsd: 0, tokens: null, costCapped: false });
   const router = createRouter(h.deps);
   const first = event("removed-durable");
   await router.onModelResolve(first);

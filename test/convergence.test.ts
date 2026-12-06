@@ -17,7 +17,7 @@ const resolve = (sessionID: string) => ({
 test("le routeur relit la config quand le fichier change", async () => {
   const path = join(dir(), "config.json");
   const store = await openConfigStore({ path, options: {} });
-  const deps = { ...fakeDeps({ jev: { index: 2, kind: "implement", confidence: 0.9, costUsd: 0 } }) };
+  const deps = { ...fakeDeps({ jev: { index: 2, kind: "implement", confidence: 0.9, costUsd: 0, reportedCostUsd: 0, tokens: null, costCapped: false } }) };
   deps.config = () => store.current();
   const router = createRouter(deps);
 

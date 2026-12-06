@@ -4,7 +4,7 @@ import { createControl, formatStatus } from "../src/control";
 import { createRouter } from "../src/router";
 import { fakeDeps } from "./helpers";
 
-const router = () => createRouter(fakeDeps({ jev: { index: 0, kind: "chat", confidence: 0.9, costUsd: 0 } }));
+const router = () => createRouter(fakeDeps({ jev: { index: 0, kind: "chat", confidence: 0.9, costUsd: 0, reportedCostUsd: 0, tokens: null, costCapped: false } }));
 
 test("le statut affiche palier, mode et dépense du jour", () => {
   const s = formatStatus({

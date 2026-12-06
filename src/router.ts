@@ -187,6 +187,8 @@ export function createRouter(deps: RouterDeps): Router {
       let routed = false;
       let classifier: "jev" | "heuristic" | undefined;
       let confidence: number | undefined;
+      let classifierCostUsd: number | null = null;
+      let classifierTokens: { input: number; output: number } | null = null;
       let contextTokens = 0;
       let cachedTokens = 0;
       let taskKind: TaskKind | null = null;
@@ -291,12 +293,13 @@ export function createRouter(deps: RouterDeps): Router {
                 source = promptText.length ? "tiny" : "sticky";
               } else {
                 const spend = deps.ledger.snapshot(now());
-                const jev = tiny ? null : await deps.askJev({ signals, turns: turns.map((turn) => turn.text), spendTodayUsd: spend.todayUsd }, signal);
+                const jev = tiny ? null : await deps.askJev({ sessionID, signals, turns: turns.map((turn) => turn.text), spendTodayUsd: spend.todayUsd }, signal);
                 signal.throwIfAborted();
                 if (!isCurrent()) { states.delete(sessionID); return; }
                 const decision = jev ? { index: jev.index, kind: jev.kind as TaskKind, confidence: jev.confidence } : tiny ? null : classifyHeuristically(signals, tiers.length);
                 if (decision) { classifier = jev ? "jev" : "heuristic"; confidence = decision.confidence; }
-                if (jev?.costUsd) deps.ledger.record({ id: `classifier:${sessionID}:${now()}`, at: now(), costUsd: jev.costUsd });
+                classifierCostUsd = jev ? jev.reportedCostUsd : null;
+                classifierTokens = jev ? jev.tokens : null;
                 const result = decide({ config, tiers, decision, state, spend, signals, isNewTurn: state.turn > (state.lastRoutedTurn ?? -1), outputTokens: Math.max(4_000, usage.outputTokens) });
                 candidateIndex = Math.min(tiers.length - 1, Math.max(0, result.index));
                 source = result.source === "jev" ? (jev ? "jev" : "heuristic") : result.source === "sticky" && jev ? "jev-held" : result.source;
@@ -319,6 +322,8 @@ export function createRouter(deps: RouterDeps): Router {
             proposedIndex: proposed,
             contextTokens,
             cachedTokens,
+            classifierCostUsd,
+            classifierTokens,
           });
           signal.throwIfAborted();
           if (!isCurrent()) { states.delete(sessionID); return; }

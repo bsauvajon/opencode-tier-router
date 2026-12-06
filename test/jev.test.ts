@@ -26,7 +26,15 @@ test("interprète un score 3.4 comme l'index 3", () => {
     },
     tiers,
   );
-  expect(r).toEqual({ index: 3, kind: "debug", confidence: 0.8, costUsd: 0.0002 });
+  expect(r).toEqual({
+    index: 3,
+    kind: "debug",
+    confidence: 0.8,
+    costUsd: 0.0002,
+    reportedCostUsd: 0.0002,
+    tokens: null,
+    costCapped: false,
+  });
 });
 
 test("score hors bornes est ramené dans l'échelle", () => {
@@ -54,7 +62,7 @@ test("une erreur de transport donne null sans lever", async () => {
       config: parseConfig({}).config,
     },
     {
-      signals: { promptText: "x".repeat(20), contextTokens: 0, lastCachedTokens: 0, recentErrors: 0 },
+      sessionID: "session-1", signals: { promptText: "x".repeat(20), contextTokens: 0, lastCachedTokens: 0, recentErrors: 0 },
       turns: [],
       spendTodayUsd: 0,
     },
@@ -76,7 +84,7 @@ test("le second modèle est tenté quand le premier est inconnu", async () => {
       config: parseConfig({}).config,
     },
     {
-      signals: { promptText: "implémente le endpoint", contextTokens: 0, lastCachedTokens: 0, recentErrors: 0 },
+      sessionID: "session-1", signals: { promptText: "implémente le endpoint", contextTokens: 0, lastCachedTokens: 0, recentErrors: 0 },
       turns: ["implémente le endpoint"],
       spendTodayUsd: 0,
     },
@@ -93,7 +101,7 @@ test("un timeout rend la main sans attendre", async () => {
       config: { ...parseConfig({}).config, classifier: { ...parseConfig({}).config.classifier, timeoutMs: 20 } },
     },
     {
-      signals: { promptText: "implémente le endpoint", contextTokens: 0, lastCachedTokens: 0, recentErrors: 0 },
+      sessionID: "session-1", signals: { promptText: "implémente le endpoint", contextTokens: 0, lastCachedTokens: 0, recentErrors: 0 },
       turns: [],
       spendTodayUsd: 0,
     },
@@ -113,7 +121,7 @@ test("rapporte l'erreur du classifieur sans lever", async () => {
       onError: (message) => seen.push(message),
     },
     {
-      signals: { promptText: "implémente le endpoint", contextTokens: 0, lastCachedTokens: 0, recentErrors: 0 },
+      sessionID: "session-1", signals: { promptText: "implémente le endpoint", contextTokens: 0, lastCachedTokens: 0, recentErrors: 0 },
       turns: [],
       spendTodayUsd: 0,
     },
@@ -134,7 +142,7 @@ test("arrêt du classifieur transmet le signal et n'essaie jamais le modèle de 
       controller.abort();
       throw new Error("model not found");
     } },
-    { signals: { promptText: "implémente le endpoint", contextTokens: 0, lastCachedTokens: 0, recentErrors: 0 }, turns: [], spendTodayUsd: 0 },
+    { sessionID: "session-1", signals: { promptText: "implémente le endpoint", contextTokens: 0, lastCachedTokens: 0, recentErrors: 0 }, turns: [], spendTodayUsd: 0 },
     controller.signal,
   );
   await operation;
@@ -149,7 +157,7 @@ test("arrêt immédiat avant exécution ne lance aucune décision", async () => 
     config: parseConfig({}).config,
     decisions: async () => { calls++; return { answers: [] }; },
   }, {
-    signals: { promptText: "implémente le endpoint", contextTokens: 0, lastCachedTokens: 0, recentErrors: 0 },
+    sessionID: "session-1", signals: { promptText: "implémente le endpoint", contextTokens: 0, lastCachedTokens: 0, recentErrors: 0 },
     turns: [], spendTodayUsd: 0,
   }, controller.signal);
   controller.abort();
@@ -161,7 +169,7 @@ test("le timer du classifieur est nettoyé après succès et interruption", asyn
   const clear = spyOn(globalThis, "clearTimeout");
   try {
     const config = parseConfig({}).config;
-    const input = { signals: { promptText: "implémente le endpoint", contextTokens: 0, lastCachedTokens: 0, recentErrors: 0 }, turns: [], spendTodayUsd: 0 };
+    const input = { sessionID: "session-1", signals: { promptText: "implémente le endpoint", contextTokens: 0, lastCachedTokens: 0, recentErrors: 0 }, turns: [], spendTodayUsd: 0 };
     const success = await askJev({ config, decisions: async () => ({ answers: [{ type: "score", name: "deserved_tier", score: 2 }] }) }, input);
     expect(success?.index).toBe(2);
     expect(clear).toHaveBeenCalledTimes(1);
@@ -191,7 +199,7 @@ test("l'arrêt ignore une erreur tardive même si le transport ne respecte pas l
     decisions: () => { calls++; started(); return new Promise((_resolve, reject) => { fail = reject; }); },
     onError: (message) => errors.push(message),
   }, {
-    signals: { promptText: "implémente le endpoint", contextTokens: 0, lastCachedTokens: 0, recentErrors: 0 },
+    sessionID: "session-1", signals: { promptText: "implémente le endpoint", contextTokens: 0, lastCachedTokens: 0, recentErrors: 0 },
     turns: [], spendTodayUsd: 0,
   }, controller.signal);
   await ready;

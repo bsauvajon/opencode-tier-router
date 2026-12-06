@@ -1,4 +1,5 @@
 import type { RouterConfig, Signals, TaskKind, Tier } from "./types";
+import type { SpendLedger } from "./spend";
 
 export interface DecisionQuestion {
   type: "choice" | "score" | "predicate";
@@ -30,13 +31,21 @@ export interface DecisionAnswer {
 export interface DecisionResult {
   answers: DecisionAnswer[];
   cost?: number;
+  tokens?: { input?: number; output?: number };
 }
 
 export interface JevDecision {
   index: number;
   kind: TaskKind;
   confidence: number;
+  /** Amount to record in the ledger (capped reported cost, nominal estimate, or 0). */
   costUsd: number;
+  /** Raw cost reported by the provider, or null when absent. */
+  reportedCostUsd: number | null;
+  /** Token usage reported by the provider, or null when absent. */
+  tokens: { input: number; output: number } | null;
+  /** True when a reported cost was reduced by the sanity cap. */
+  costCapped: boolean;
 }
 
 export interface JevDeps {
@@ -47,9 +56,13 @@ export interface JevDeps {
   }, signal: AbortSignal) => Promise<DecisionResult>;
   config: RouterConfig;
   onError?: (message: string) => void;
+  log?: (entry: Record<string, unknown>) => void;
+  ledger?: SpendLedger;
+  now?: () => number;
 }
 
 export interface JevInput {
+  sessionID: string;
   signals: Signals;
   turns: string[];
   spendTodayUsd: number;
@@ -58,7 +71,6 @@ export interface JevInput {
 const TASK_KINDS: TaskKind[] = ["plan", "implement", "debug", "refactor", "review", "explain", "chat"];
 const FALLBACK_MODEL = "opencode-go/jev-1.13";
 const MAX_TURN_CHARS = 2_000;
-const MAX_COST_USD = 0.0005;
 
 /** Exactly the four axes the hermes-jev-routing plugin asks, in the same order. */
 export function buildQuestions(tiers: Tier[]): DecisionQuestion[] {
@@ -129,7 +141,7 @@ export function buildInput(input: JevInput): DecisionPart[] {
 }
 
 /** Maps a decisions response onto the configured ladder. Returns null when unusable. */
-export function interpret(result: DecisionResult, tiers: Tier[]): JevDecision | null {
+export function interpret(result: DecisionResult, tiers: Tier[], maxCostUsd = 0.01): JevDecision | null {
   const answers = Array.isArray(result.answers) ? result.answers : [];
   const tierAnswer = answers.find((a) => a.name === "deserved_tier" && a.type === "score");
   if (!tierAnswer || typeof tierAnswer.score !== "number" || !Number.isFinite(tierAnswer.score)) {
@@ -142,8 +154,40 @@ export function interpret(result: DecisionResult, tiers: Tier[]): JevDecision | 
     typeof tierAnswer.confidence === "number" && Number.isFinite(tierAnswer.confidence)
       ? tierAnswer.confidence
       : 0;
-  const cost = typeof result.cost === "number" && Number.isFinite(result.cost) ? result.cost : 0;
-  return { index, kind, confidence, costUsd: Math.min(cost, MAX_COST_USD) };
+  const reportedCostUsd =
+    typeof result.cost === "number" && Number.isFinite(result.cost) ? result.cost : null;
+  const tokens =
+    result.tokens && typeof result.tokens.input === "number" && typeof result.tokens.output === "number"
+      ? { input: result.tokens.input, output: result.tokens.output }
+      : null;
+  const recorded = costToRecord({ reportedCostUsd, maxCostUsd });
+  return {
+    index,
+    kind,
+    confidence,
+    costUsd: recorded ? recorded.costUsd : 0,
+    reportedCostUsd,
+    tokens,
+    costCapped: recorded ? recorded.capped : false,
+  };
+}
+
+/** Pure recording rule for a classifier or gate cost. */
+export function costToRecord(input: {
+  reportedCostUsd: number | null;
+  maxCostUsd: number;
+  estimatedUsdPerCall?: number;
+}): { costUsd: number; capped: boolean } | null {
+  const { reportedCostUsd, maxCostUsd, estimatedUsdPerCall } = input;
+  if (reportedCostUsd !== null && reportedCostUsd > 0) {
+    const capped = reportedCostUsd > maxCostUsd;
+    return { costUsd: Math.min(reportedCostUsd, maxCostUsd), capped };
+  }
+  if (reportedCostUsd === 0) return null;
+  if (estimatedUsdPerCall !== undefined && estimatedUsdPerCall > 0) {
+    return { costUsd: Math.min(estimatedUsdPerCall, maxCostUsd), capped: false };
+  }
+  return null;
 }
 
 export const parseModel = (ref: string): { providerID: string; id: string } => {
@@ -154,14 +198,19 @@ export const parseModel = (ref: string): { providerID: string; id: string } => {
 
 /** Asks Jev, with a hard time budget and one model fallback. Never throws. */
 export async function askJev(deps: JevDeps, input: JevInput, signal: AbortSignal = new AbortController().signal): Promise<JevDecision | null> {
+  const now = deps.now ?? Date.now;
   const questions = buildQuestions(deps.config.tiers);
   const parts = buildInput(input);
   const models = [parseModel(deps.config.classifier.model)];
   if (deps.config.classifier.model !== FALLBACK_MODEL) models.push(parseModel(FALLBACK_MODEL));
+  const maxCostUsd = deps.config.classifier.maxCostUsd ?? 0.01;
+  const estimatedUsdPerCall = deps.config.classifier.estimatedUsdPerCall;
 
-  for (const model of models) {
+  for (let attempt = 0; attempt < models.length; attempt += 1) {
+    const model = models[attempt];
     if (signal.aborted) return null;
-    const attempt = Promise.resolve().then(() => {
+    const startedAt = now();
+    const attemptPromise = Promise.resolve().then(() => {
       signal.throwIfAborted();
       return deps.decisions({ model, input: parts, questions }, signal);
     }).then(
@@ -175,21 +224,69 @@ export async function askJev(deps: JevDeps, input: JevInput, signal: AbortSignal
       signal.addEventListener("abort", abort, { once: true });
       timer = setTimeout(() => resolve({ ok: false, error: new Error("timeout") }), deps.config.classifier.timeoutMs);
     });
-    let outcome: Awaited<typeof attempt>;
-    try { outcome = await Promise.race([attempt, timeout]); }
+    let outcome: Awaited<typeof attemptPromise>;
+    try { outcome = await Promise.race([attemptPromise, timeout]); }
     finally {
       if (timer !== undefined) clearTimeout(timer);
       if (abort) signal.removeEventListener("abort", abort);
     }
+    const durationMs = now() - startedAt;
     if (signal.aborted) return null;
     if (outcome.ok) {
-      const decision = interpret(outcome.result, deps.config.tiers);
-      if (decision) return decision;
+      const decision = interpret(outcome.result, deps.config.tiers, maxCostUsd);
+      if (decision) {
+        const recorded = costToRecord({ reportedCostUsd: decision.reportedCostUsd, maxCostUsd, estimatedUsdPerCall });
+        if (recorded && deps.ledger) {
+          deps.ledger.record({ id: `classifier:${input.sessionID}:${startedAt}:${attempt}`, at: startedAt, costUsd: recorded.costUsd });
+        }
+        deps.log?.({
+          at: new Date(startedAt).toISOString(),
+          source: "classifier-call",
+          sessionID: input.sessionID,
+          model: `${model.providerID}/${model.id}`,
+          attempt,
+          durationMs,
+          outcome: "ok",
+          tokens: decision.tokens,
+          costUsd: decision.costUsd,
+          reportedCostUsd: decision.reportedCostUsd,
+          capped: decision.costCapped,
+        });
+        return decision;
+      }
+      deps.log?.({
+        at: new Date(startedAt).toISOString(),
+        source: "classifier-call",
+        sessionID: input.sessionID,
+        model: `${model.providerID}/${model.id}`,
+        attempt,
+        durationMs,
+        outcome: "unusable",
+      });
       continue;
     }
     const message = String((outcome.error as Error)?.message ?? "");
+    const timedOut = /timeout|aborted/i.test(message);
     deps.onError?.(message.slice(0, 200));
+    const recorded = costToRecord({ reportedCostUsd: null, maxCostUsd, estimatedUsdPerCall });
+    if (recorded && deps.ledger) {
+      deps.ledger.record({ id: `classifier:${input.sessionID}:${startedAt}:${attempt}`, at: startedAt, costUsd: recorded.costUsd });
+    }
+    deps.log?.({
+      at: new Date(startedAt).toISOString(),
+      source: "classifier-call",
+      sessionID: input.sessionID,
+      model: `${model.providerID}/${model.id}`,
+      attempt,
+      durationMs,
+      outcome: timedOut ? "timeout" : "error",
+      message: message.slice(0, 200),
+      costUsd: recorded ? recorded.costUsd : 0,
+      capped: recorded ? recorded.capped : false,
+    });
     if (!/model|not found|unknown|unsupported/i.test(message)) return null;
   }
+
   return null;
 }
+

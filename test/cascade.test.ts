@@ -196,7 +196,7 @@ test("pickEscalationTier refuse une cible plus basse ou hors capacité", () => {
 
 test("askGate seuille la probability et captura le coût", async () => {
   const f = fake({ probability: 0.9 });
-  const verdict = await askGate(f.deps, { task: "tâche", draft: "draft" });
+  const verdict = await askGate(f.deps, { sessionID: "session-1", task: "tâche", draft: "draft" });
   expect(verdict?.probability).toBe(0.9);
   expect(verdict?.costUsd).toBe(0.0001);
   expect(f.decisionsInput[0].questions[0].name).toBe("sufficient");
@@ -250,12 +250,13 @@ test("mode shadow : gate journalisée, draft servi intact", async () => {
   f.deps.onEscalated = onEscalated;
   const event = f.event(sse());
   await cascade.onHttpResponse(event);
+  const shadowLog = f.logs.find((l) => l.source === "cascade")!;
   expect(f.gateCalls).toBe(1);
   expect(f.fetchCalls).toBe(0);
-  expect(f.logs[0].source).toBe("cascade");
-  expect(f.logs[0].sessionID).toBe("session-1");
-  expect(f.logs[0].wouldEscalate).toBe(true);
-  expect(f.logs[0].accepted).toBe(false);
+  expect(shadowLog.source).toBe("cascade");
+  expect(shadowLog.sessionID).toBe("session-1");
+  expect(shadowLog.wouldEscalate).toBe(true);
+  expect(shadowLog.accepted).toBe(false);
   expect(await event.response.text()).toContain("une réponse complète");
 });
 
@@ -264,7 +265,8 @@ test("auto + draft accepté : pas d'escalade, coût gate compté", async () => {
   const event = f.event(sse());
   await createCascade(f.deps).onHttpResponse(event);
   expect(f.fetchCalls).toBe(0);
-  expect(f.logs[0].accepted).toBe(true);
+  const acceptedLog = f.logs.find((l) => l.source === "cascade")!;
+  expect(acceptedLog.accepted).toBe(true);
   expect(f.records.map((r) => r.id)).toEqual(["cascade-gate:session-1:1700000000000"]);
   expect(await event.response.text()).toContain("une réponse complète");
 });
@@ -278,10 +280,11 @@ test("auto + draft rejeté : escalade, réponse remplacée, doubles tokens compt
   const served = await event.response.text();
   expect(served).toContain("réponse forte");
   expect(parseChatSse(served).model).toBe("qwen4-max");
-  expect(f.logs[0].escalated).toBe(true);
-  expect(f.logs[0].targetModel).toBe("qwen4-max");
-  expect((f.logs[0].draftTokens as any).output).toBe(25);
-  expect((f.logs[0].strongTokens as any).output).toBe(25);
+  const escalatedLog = f.logs.find((l) => l.source === "cascade")!;
+  expect(escalatedLog.escalated).toBe(true);
+  expect(escalatedLog.targetModel).toBe("qwen4-max");
+  expect((escalatedLog.draftTokens as any).output).toBe(25);
+  expect((escalatedLog.strongTokens as any).output).toBe(25);
   expect(f.records.map((r) => r.id).sort()).toEqual(
     [
       "cascade-gate:session-1:1700000000000",
@@ -378,7 +381,7 @@ test("escalade : corps gzip décompressé et content-encoding retiré", async ()
     }),
   };
   await createCascade(f.deps).onHttpResponse(event);
-  expect(f.logs[0].escalated).toBe(true);
+  expect(f.logs.find((l) => l.source === "cascade")?.escalated).toBe(true);
   expect(JSON.parse(sentBody).model).toBe("qwen4-max");
   expect(sentHeaders?.get("content-encoding")).toBeNull();
   expect(event.response.headers.get("content-encoding")).toBeNull();
@@ -399,8 +402,9 @@ test("erreur gate : fail-open, draft servi, journal cascade-gate-error", async (
   const f = fake({ probability: null });
   const event = f.event(sse());
   await createCascade(f.deps).onHttpResponse(event);
-  expect(f.logs[0].source).toBe("cascade-gate-error");
-  expect(f.logs[0].accepted).toBe(true);
+  const cascadeLog = f.logs.find((l) => l.source === "cascade-gate-error");
+  expect(cascadeLog?.source).toBe("cascade-gate-error");
+  expect(cascadeLog?.accepted).toBe(true);
   expect(f.fetchCalls).toBe(0);
   expect(await event.response.text()).toContain("une réponse complète");
 });
@@ -470,7 +474,7 @@ test("probability Jev absente : fail-open, pas d'escalade", async () => {
   f.deps.decisions = async () => ({ answers: [{ type: "predicate", name: "sufficient", choice: true }] });
   const event = f.event(sse());
   await createCascade(f.deps).onHttpResponse(event);
-  expect(f.logs[0].source).toBe("cascade-gate-error");
+  expect(f.logs.some((l) => l.source === "cascade-gate-error")).toBe(true);
   expect(f.fetchCalls).toBe(0);
   expect(await event.response.text()).toContain("une réponse complète");
 });
@@ -567,7 +571,7 @@ test("timeout de gate : fail-open", async () => {
   await createCascade(f.deps).onHttpResponse(event);
   expect(Date.now() - started).toBeLessThan(150);
   expect(f.fetchCalls).toBe(0);
-  expect(f.logs[0].source).toBe("cascade-gate-error");
+  expect(f.logs.some((l) => l.source === "cascade-gate-error")).toBe(true);
   expect(await event.response.text()).toContain("une réponse complète");
 });
 
