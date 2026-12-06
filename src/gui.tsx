@@ -1,5 +1,6 @@
 import { createEffect, onCleanup, onMount, Show } from "solid-js";
 import { Plugin, SettingsPage } from "@opencode/plugin/gui";
+import { ROUTING_TOAST_DURATION_MS, routingToast } from "./feedback";
 import { TierRouterRpc } from "./rpc";
 import { createApi } from "./gui/api";
 import { Advanced } from "./gui/advanced";
@@ -200,7 +201,6 @@ export default Plugin.define({
           if (!session || !session.server.builtin || session.id !== data.sessionID || event.location.directory !== session.location?.directory || seen.has(event.id)) return;
           seen.add(event.id);
           const identity = (tier: AppliedTier) => JSON.stringify([tier.name, tier.providerID, tier.model, tier.variant]);
-          const describe = (tier: AppliedTier) => `${tier.name} (${tier.model}, variante ${tier.variant ?? "aucune"})`;
           if (!data.to || !["selected", "simulated", "rejected", "error"].includes(data.status)) return;
           const to = identity(data.to);
           if ((data.status === "selected" || data.status === "simulated") && data.from && identity(data.from) === to) return;
@@ -214,12 +214,8 @@ export default Plugin.define({
             if (simulated.get(data.sessionID) === change) return;
             simulated.set(data.sessionID, change);
           }
-          const transition = `${data.from ? `${describe(data.from)} → ` : ""}${describe(data.to)}`;
-          const title = data.status === "error" && data.reason === "selection_ambiguous" ? "Tier Router : état de sélection ambigu après une erreur ; le modèle final est inconnu."
-            : data.status === "selected" ? `Tier Router a sélectionné ${transition} : ${data.reason}`
-            : data.status === "simulated" ? `Simulation : Tier Router aurait sélectionné ${transition} : ${data.reason}`
-            : `Tier Router a conservé ${data.from ? describe(data.from) : "le palier courant"} ; ${data.status === "rejected" ? "changement refusé" : "erreur"} vers ${describe(data.to)} : ${data.reason}`;
-          ctx.toast.show({ title, variant: data.status === "error" ? "error" : "default" });
+          const { headline, detail, failed } = routingToast(data);
+          ctx.toast.show({ title: headline, description: detail, variant: failed ? "error" : "default", duration: ROUTING_TOAST_DURATION_MS });
         });
         onCleanup(() => { current = false; stop(); });
       });
