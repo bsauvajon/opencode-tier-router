@@ -198,6 +198,34 @@ for (const kind of ["Desktop", "TUI"] as const) {
     } finally { await f.stop(); }
   });
 
+  test(`${kind}: headline keeps tier names only, details carry model, variant and reason`, async () => {
+    const f = await setup();
+    try {
+      f.first.emit(event("change", changed));
+      expect(f.toasts).toHaveLength(1);
+      const toast = f.toasts[0];
+      const headline: string = toast.title ?? "";
+      const detail: string = kind === "Desktop" ? toast.description ?? "" : toast.message ?? "";
+      expect(headline).toContain("quick");
+      expect(headline).toContain("pro");
+      expect(headline).not.toContain("model-a");
+      expect(headline).not.toContain("model-b");
+      expect(detail).toContain("model-a");
+      expect(detail).toContain("model-b");
+      expect(detail).toContain("high");
+      expect(detail).toContain("capacity");
+    } finally { await f.stop(); }
+  });
+
+  test(`${kind}: toasts stay on screen long enough to read`, async () => {
+    const f = await setup();
+    try {
+      f.first.emit(event("initial", selected));
+      expect(f.toasts).toHaveLength(1);
+      expect(f.toasts[0].duration).toBeGreaterThanOrEqual(10_000);
+    } finally { await f.stop(); }
+  });
+
   test(`${kind}: repeated initial choice and unchanged transition produce no duplicate`, async () => {
     const f = await setup();
     try {
