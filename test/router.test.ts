@@ -40,6 +40,8 @@ test("chaque décision journalisée porte le contexte d'audit", async () => {
   expect(entry?.proposedIndex).toBe(3);
   expect(typeof entry?.contextTokens).toBe("number");
   expect(typeof entry?.cachedTokens).toBe("number");
+  expect(entry).toHaveProperty("classifierCostUsd");
+  expect(entry).toHaveProperty("classifierTokens");
 });
 
 test("un prompt minuscule journalise des champs nuls", async () => {

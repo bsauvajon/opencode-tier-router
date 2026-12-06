@@ -12,7 +12,7 @@ export interface OutcomeTracker {
   started(input: { sessionID: string; assistantMessageID: string; model: string; variant?: string }): void;
   toolCalled(assistantMessageID: string): void;
   toolFailed(assistantMessageID: string): void;
-  escalated(input: { assistantMessageID: string; model: string }): void;
+  escalated(input: { assistantMessageID: string; model: string; variant?: string | null }): void;
   stepEnded(input: { sessionID: string; assistantMessageID: string; finish: string }): void;
   prompt(input: { sessionID: string; text: string }): void;
   rate(input: { sessionID: string; rating: number }): boolean;
@@ -87,6 +87,7 @@ export function createOutcomeTracker(deps: {
       if (s) {
         s.escalated = true;
         s.servedModel = input.model;
+        if (input.variant !== undefined) s.variant = input.variant ?? null;
       }
     },
     stepEnded(input) {

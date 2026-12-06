@@ -298,7 +298,7 @@ export function createRouter(deps: RouterDeps): Router {
                 if (!isCurrent()) { states.delete(sessionID); return; }
                 const decision = jev ? { index: jev.index, kind: jev.kind as TaskKind, confidence: jev.confidence } : tiny ? null : classifyHeuristically(signals, tiers.length);
                 if (decision) { classifier = jev ? "jev" : "heuristic"; confidence = decision.confidence; }
-                classifierCostUsd = jev ? jev.reportedCostUsd : null;
+                classifierCostUsd = jev ? jev.costUsd : null;
                 classifierTokens = jev ? jev.tokens : null;
                 const result = decide({ config, tiers, decision, state, spend, signals, isNewTurn: state.turn > (state.lastRoutedTurn ?? -1), outputTokens: Math.max(4_000, usage.outputTokens) });
                 candidateIndex = Math.min(tiers.length - 1, Math.max(0, result.index));

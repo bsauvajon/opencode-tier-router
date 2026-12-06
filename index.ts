@@ -7,7 +7,7 @@ import { createConfirmation } from "./src/confirmation";
 import { CONFIG_PATH, openConfigStore } from "./src/configstore";
 import { createControl } from "./src/control";
 import { askJev, parseModel } from "./src/jev";
-import { createJsonlLogger, readCascadeDecisions, readDecisions, readRoutingDecisions } from "./src/log";
+import { createJsonlLogger, readCascadeDecisions, readRoutingDecisions } from "./src/log";
 import { createOutcomeTracker } from "./src/outcome";
 import { estimateStepCost, toTierInfos } from "./src/policy";
 import { createRouter, type Turn } from "./src/router";
@@ -118,6 +118,7 @@ export default Plugin.define({
     const lastStep = new Map<string, { input: number; output: number; cacheRead: number; cacheWrite: number }>();
     const stepModels = new Map<string, string>();
     const autoSessions = new Set<string>();
+    const lastAssistantMessage = new Map<string, string>();
 
     const outcomeTracker = createOutcomeTracker({
       log,
@@ -202,8 +203,9 @@ export default Plugin.define({
       ledger,
       log,
       spend: () => ledger.snapshot(),
-      onEscalated: (messageID, model) => {
-        outcomeTracker.escalated({ assistantMessageID: messageID, model });
+      onEscalated: (sessionID, model, variant) => {
+        const messageID = lastAssistantMessage.get(sessionID);
+        if (messageID) outcomeTracker.escalated({ assistantMessageID: messageID, model, variant: variant ?? undefined });
       },
       decisions: async (request) => {
         const apiRequest = { ...request, model: Schema.decodeUnknownSync(Model.Ref)(request.model) } as Parameters<typeof ctx.experimental.generate.decisions>[0];
@@ -280,9 +282,7 @@ export default Plugin.define({
       notify: async (sessionID, text) => {
         await Effect.runPromise(ctx.session.synthetic({ sessionID: sessionID as Parameters<typeof ctx.session.synthetic>[0]["sessionID"], text }));
       },
-      rate: async (sessionID, rating) => {
-        outcomeTracker.rate({ sessionID, rating });
-      },
+      rate: async (sessionID, rating) => outcomeTracker.rate({ sessionID, rating }),
     });
     yield* ctx.command.transform((editor) => {
       editor.add({
@@ -359,6 +359,11 @@ export default Plugin.define({
           if (type === "session.step.started") {
             if (typeof data.assistantMessageID === "string" && typeof data.model?.id === "string") {
               stepModels.set(data.assistantMessageID, data.model.id);
+              lastAssistantMessage.set(data.sessionID, data.assistantMessageID);
+              if (lastAssistantMessage.size > 512) {
+                const first = lastAssistantMessage.keys().next().value;
+                if (first !== undefined) lastAssistantMessage.delete(first);
+              }
               if (autoSessions.has(data.sessionID)) {
                 outcomeTracker.started({
                   sessionID: data.sessionID,

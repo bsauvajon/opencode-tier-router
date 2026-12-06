@@ -17,7 +17,7 @@ export interface ControlDeps {
   router: Router;
   config: RouterConfig;
   notify: (sessionID: string, text: string) => Promise<void>;
-  rate: (sessionID: string, rating: number) => Promise<void>;
+  rate: (sessionID: string, rating: number) => Promise<boolean>;
 }
 
 export interface Control {
@@ -54,8 +54,9 @@ export function createControl(deps: ControlDeps): Control {
             await deps.notify(sessionID, "tier-router: usage /tier-router rate <1-5>");
             return;
           }
-          await deps.rate(sessionID, rating);
-          await deps.notify(sessionID, `tier-router: note ${rating}/5 enregistrée`);
+          const saved = await deps.rate(sessionID, rating);
+          if (saved) await deps.notify(sessionID, `tier-router: note ${rating}/5 enregistrée`);
+          else await deps.notify(sessionID, "tier-router: aucune décision à noter pour cette session");
           return;
         }
         const status = deps.router.status(sessionID);

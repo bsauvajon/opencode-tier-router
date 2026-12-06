@@ -41,6 +41,8 @@ export interface CascadeDeps {
   ledger: SpendLedger;
   log: (entry: Record<string, unknown>) => void;
   spend: () => Spend;
+  /** Called when a step is escalated to the strong tier. */
+  onEscalated?: (sessionID: string, model: string, variant: string | null) => void;
   decisions: (input: {
     model: { providerID: string; id: string };
     input: DecisionPart[];
@@ -56,7 +58,6 @@ export interface CascadeDeps {
   isAutoSession: (sessionID: string) => boolean;
   lastUserPrompt: (sessionID: string) => Promise<string>;
   /** Notifies the host that the assistant message was served by a different model. */
-  onEscalated?: (messageID: string, model: string) => void;
   /** Defaults to global fetch. Injectable for tests. */
   fetchFn?: typeof fetch;
 }
@@ -160,6 +161,7 @@ export async function askGate(
   const now = deps.now ?? Date.now;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const startedAt = now();
+  let timedOut = false;
   const attempt = (async () => {
     const model = parseModel(config.classifier.model);
     try {
@@ -182,11 +184,13 @@ export async function askGate(
           },
         ],
       });
+      if (timedOut) return null;
       const answer = Array.isArray(result.answers)
         ? result.answers.find((a: any) => a?.name === "sufficient")
         : undefined;
       const raw = (answer as any)?.probability;
       if (typeof raw !== "number" || !Number.isFinite(raw)) {
+        if (timedOut) return null;
         deps.log({
           at: new Date(startedAt).toISOString(),
           source: "gate-call",
@@ -236,6 +240,7 @@ export async function askGate(
       };
       return decision;
     } catch (error) {
+      if (timedOut) return null;
       const message = String((error as Error)?.message ?? "");
       deps.log({
         at: new Date(startedAt).toISOString(),
@@ -250,19 +255,23 @@ export async function askGate(
     }
   })();
   const timeout = new Promise<null>((resolve) => {
-    timer = setTimeout(() => resolve(null), timeoutMs);
+    timer = setTimeout(() => {
+      timedOut = true;
+      resolve(null);
+    }, timeoutMs);
   });
   try {
     const raced = await Promise.race([attempt, timeout]);
-    if (raced === null && timer) {
+    if (timedOut) {
       deps.log({
         at: new Date(startedAt).toISOString(),
         source: "gate-call",
         sessionID: input.sessionID,
-        model: parseModel(config.classifier.model).id,
+        model: `${parseModel(config.classifier.model).providerID}/${parseModel(config.classifier.model).id}`,
         durationMs: now() - startedAt,
         outcome: "timeout",
       });
+      return null;
     }
     return raced;
   } finally {
@@ -494,6 +503,7 @@ export function createCascade(deps: CascadeDeps): Cascade {
         // model; the cascade owns the corrected strong cost, so the native
         // record must be skipped for this session's next step.
         escalatedSessions.add(event.sessionID);
+        deps.onEscalated?.(event.sessionID, target.tier.model, target.tier.variant);
       }
       deps.log({
         ...base,

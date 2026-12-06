@@ -239,6 +239,13 @@ export async function askJev(deps: JevDeps, input: JevInput, signal: AbortSignal
         if (recorded && deps.ledger) {
           deps.ledger.record({ id: `classifier:${input.sessionID}:${startedAt}:${attempt}`, at: startedAt, costUsd: recorded.costUsd });
         }
+        if (recorded) {
+          decision.costUsd = recorded.costUsd;
+          decision.costCapped = recorded.capped;
+        } else {
+          decision.costUsd = 0;
+          decision.costCapped = false;
+        }
         deps.log?.({
           at: new Date(startedAt).toISOString(),
           source: "classifier-call",
