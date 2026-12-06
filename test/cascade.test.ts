@@ -14,6 +14,7 @@ import { parseConfig } from "../src/config";
 import { defaultsJson, documentOf } from "../src/configstore";
 import { toTierInfos } from "../src/policy";
 import type { Price, RouterConfig, TierInfo } from "../src/types";
+import { TEST_TIERS } from "./helpers";
 
 const PRICES: Record<string, Price> = {
   "glm-5.3-flash": { input: 0.15, output: 0.5, cacheRead: 0.015, cacheWrite: 0 },
@@ -26,7 +27,7 @@ const PRICES: Record<string, Price> = {
 
 const tierInfos = (): TierInfo[] =>
   toTierInfos(
-    parseConfig({}).config.tiers,
+    TEST_TIERS,
     new Map(Object.entries(PRICES).map(([id, price]) => [id, { price, context: 1_000_000, output: 100_000 }])),
   );
 
@@ -69,6 +70,7 @@ interface FakeOptions {
 
 function fake(options: FakeOptions = {}) {
   const base = parseConfig({
+    tiers: TEST_TIERS,
     cascade: {
       mode: options.mode ?? "auto",
       targetTier: options.targetTier ?? "pro",

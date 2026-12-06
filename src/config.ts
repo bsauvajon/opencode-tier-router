@@ -3,22 +3,30 @@ import { join } from "node:path";
 import type { CascadeMode, FeedbackMode, Mode, RouterConfig, TaskKind, Tier } from "./types";
 
 export const DEFAULT_TIERS: Tier[] = [
-  { name: "quick", model: "glm-5.3-flash", variant: "low" },
-  { name: "light", model: "deepseek-v4.1-flash", variant: "low" },
-  { name: "standard", model: "mimo-v2.6-pro", variant: null },
-  { name: "pro", model: "qwen4-max", variant: "high" },
-  { name: "strong", model: "kimi-k3.1-pro", variant: "high" },
-  { name: "max", model: "gemini-4-argon", variant: "high" },
+  { name: "quick", model: "beam-contributor", variant: "low" },
+  { name: "light", model: "hy4-flash", variant: "none" },
+  { name: "standard", model: "deepseek-v4.1-flash", variant: "high" },
+  { name: "pro", model: "minimax-m4", variant: "high" },
+  { name: "strong", model: "qwen4-max", variant: "high" },
+  { name: "max", model: "kimi-k3.1-pro", variant: "max" },
 ];
 
 const DEFAULT_DIR = join(homedir(), ".local", "share", "opencode", "tier-router");
 
-const DEFAULT_KIND_MINIMUM: Partial<Record<TaskKind, string>> = {
+export const DEFAULT_KIND_MINIMUM: Partial<Record<TaskKind, string>> = {
   plan: "pro",
   review: "pro",
   debug: "standard",
   implement: "standard",
+  refactor: "pro",
+  explain: "standard",
+  chat: "quick",
 };
+
+export const DEFAULT_FALLBACK_TIER = "standard";
+
+/** Model the `auto` alias is derived from (limits/capabilities) and the single-tier fallback. */
+export const DEFAULT_SOURCE_MODEL_ID = "beam-contributor";
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -84,13 +92,13 @@ export function parseConfigObject(options: unknown): RouterConfig {
   if (feedback !== "information" && feedback !== "confirmation") fail("feedback", '"information" or "confirmation"');
   const kindMinimumTier = isObject(raw.kindMinimumTier)
     ? (raw.kindMinimumTier as Partial<Record<TaskKind, string>>)
-    : DEFAULT_KIND_MINIMUM;
+    : { ...DEFAULT_KIND_MINIMUM };
 
   return {
     
       providers,
       aliasID: "auto",
-      sourceModelID: "glm-5.3-flash",
+      sourceModelID: DEFAULT_SOURCE_MODEL_ID,
       mode: mode as Mode,
       feedback: feedback as FeedbackMode,
       tiers: parseTiers(raw.tiers) ?? DEFAULT_TIERS.map((tier) => ({ ...tier })),
@@ -117,7 +125,7 @@ export function parseConfigObject(options: unknown): RouterConfig {
         maxPenaltyUsd: numberOr(cache.maxPenaltyUsd, "cache.maxPenaltyUsd", 0.05),
       },
       downgradeDelta: numberOr(raw.downgradeDelta, "downgradeDelta", 1),
-      fallbackTier: typeof raw.fallbackTier === "string" ? raw.fallbackTier : "quick",
+      fallbackTier: typeof raw.fallbackTier === "string" ? raw.fallbackTier : DEFAULT_FALLBACK_TIER,
       decisionsLogPath: join(DEFAULT_DIR, "decisions.jsonl"),
       ledgerPath: join(DEFAULT_DIR, "spend.jsonl"),
       cascade: parseCascade(cascade),

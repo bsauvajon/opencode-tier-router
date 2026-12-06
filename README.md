@@ -166,17 +166,18 @@ build step of its own; `bun test` compares its content with a fresh in-memory bu
 
 | tier | model | variant | $/M in → out | cache read | ctx / out |
 | --- | --- | --- | --- | --- | --- |
-| `quick` | glm-5.3-flash | `low` | 0.15 → 0.50 | 0.03 | 1M / 131k |
-| `light` | deepseek-v4.1-flash | `low` | 0.15 → 0.60 | 0.003 | 1M / 384k |
-| `standard` | mimo-v2.6-pro | — | 0.435 → 0.87 | 0.0036 | 1M / 131k |
-| `pro` | qwen4-max | `high` | 1.50 → 4.50 | 0.075 | 1M / 262k |
-| `strong` | kimi-k3.1-pro | `high` | 2 → 10 | 0.20 | 1M / 1M |
-| `max` | gemini-4-argon | `high` | 4 → 20 | 0.20 | 1M / 65k |
+| `quick` | beam-contributor | `low` | 0 → 0 | 0 | 1M / 131k |
+| `light` | hy4-flash | `none` | 0.07 → 0.281 | 0.003 | 1M / 65k |
+| `standard` | deepseek-v4.1-flash | `high` | 0.15 → 0.60 | 0.003 | 1M / 384k |
+| `pro` | minimax-m4 | `high` | 0.80 → 3.10 | 0.05 | 1M / 262k |
+| `strong` | qwen4-max | `high` | 1.50 → 4.50 | 0.075 | 1M / 262k |
+| `max` | kimi-k3.1-pro | `max` | 2 → 10 | 0.20 | 1M / 1M |
 
-`quick` and `light` cost the same but are specialised: glm for multimodal input
-and long outputs, deepseek for everyday text with a 10× cheaper cache.
-`standard` (mimo) breaks the 0.15 → 1.50 cliff between deepseek and qwen. `max`
-is not a superset: gemini outputs at most 65k tokens, kimi 1M.
+`quick` (beam-contributor) bills 0 and keeps a 131k output. `light` (hy4-flash) is
+the cheapest paid text tier but caps output at 65k. `standard` raises that cap to
+384k for the same cache price. `pro` (minimax-m4) doubles the output cap to 262k
+before `strong` flips to the qwen price. `max` (kimi) is not a superset in price
+but removes the output cap: 1M tokens.
 
 The settings screen checks tier edits against the live catalogue before saving.
 With fewer than 2 usable tiers, multi-tier routing is inactive. If the source
@@ -195,14 +196,14 @@ tier is not silently replaced.
 | `classifier.timeoutMs` | `900` | Total classifier budget. |
 | `classifier.minPromptChars` | `12` | Below this, no routing. |
 | `classifier.confidenceThreshold` | `0.34` | Below this, the current tier is kept. |
-| `kindMinimumTier` | `plan/review → pro`, `debug/implement → standard` | Floor per task kind. |
+| `kindMinimumTier` | `plan/review/refactor → pro`, `debug/implement/explain → standard`, `chat → quick` | Floor per task kind. |
 | `budget.dailyUsd` / `monthlyUsd` | — | Machine-wide caps (every project, every session). |
 | `budget.softRatio` / `hardRatio` | `0.7` / `0.9` | Budget thresholds influence the proposed tier; confirmation can keep the current tier. |
 | `cache.minTokens` | `20000` | Below this, the cache guard is ignored. |
 | `cache.minTierDelta` | `1` | Minimum tier gap before a change is accepted with a warm cache. |
 | `cache.maxPenaltyUsd` | `0.05` | Minimum saving required to change with a warm cache. |
 | `downgradeDelta` | `1` | Minimum accepted drop, and only on the next user turn. |
-| `fallbackTier` | `"quick"` | Tier served until a decision has been taken. |
+| `fallbackTier` | `"standard"` | Tier served until a decision has been taken. |
 | — | `~/.local/share/opencode/tier-router/decisions.jsonl` | Decision log (metadata only), fixed. |
 | — | `~/.local/share/opencode/tier-router/spend.jsonl` | Spend ledger, fixed. |
 

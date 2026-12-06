@@ -11,17 +11,33 @@ test("applique la table par défaut à 6 paliers", () => {
     "strong",
     "max",
   ]);
-  expect(config.tiers[2]).toEqual({ name: "standard", model: "mimo-v2.6-pro", variant: null });
+  expect(config.tiers[2]).toEqual({ name: "standard", model: "deepseek-v4.1-flash", variant: "high" });
+  expect(config.tiers[0]).toEqual({ name: "quick", model: "beam-contributor", variant: "low" });
+  expect(config.tiers[5]).toEqual({ name: "max", model: "kimi-k3.1-pro", variant: "max" });
+  expect(config.tiers[4]).toEqual({ name: "strong", model: "qwen4-max", variant: "high" });
+  expect(config.kindMinimumTier).toEqual({
+    plan: "pro",
+    review: "pro",
+    debug: "standard",
+    implement: "standard",
+    refactor: "pro",
+    explain: "standard",
+    chat: "quick",
+  });
+  expect(config.fallbackTier).toBe("standard");
 });
 
 test("écarte un palier dont le modèle ou le variant est inconnu (défaut)", () => {
   const catalog = new Map([
-    ["glm-5.3-flash", { variants: ["low", "high", "max"] }],
+    ["beam-contributor", { variants: ["low", "high", "xhigh"] }],
+    ["hy4-flash", { variants: ["none", "high"] }],
     ["deepseek-v4.1-flash", { variants: ["low", "high", "max"] }],
+    ["minimax-m4", { variants: ["low", "high", "xhigh"] }],
+    ["kimi-k3.1-pro", { variants: ["low", "high", "max"] }],
   ]);
   const { tiers, warnings } = validateTiers(parseConfig({}).config.tiers, catalog, false);
-  expect(tiers.map((t) => t.name)).toEqual(["quick", "light"]);
-  expect(warnings.some((w) => w.includes("standard"))).toBe(true);
+  expect(tiers.map((t) => t.name)).toEqual(["quick", "light", "standard", "pro", "max"]);
+  expect(warnings.some((w) => w.includes("strong"))).toBe(true);
 });
 
 test("refuse une table explicite invalide", () => {
@@ -84,7 +100,7 @@ test("les constantes ne viennent jamais du fichier", () => {
     ledgerPath: "/tmp/ledger.jsonl",
   });
   expect(config.aliasID).toBe("auto");
-  expect(config.sourceModelID).toBe("glm-5.3-flash");
+  expect(config.sourceModelID).toBe("beam-contributor");
   expect(config.decisionsLogPath).toContain("tier-router/decisions.jsonl");
   expect(config.ledgerPath).toContain("tier-router/spend.jsonl");
 });

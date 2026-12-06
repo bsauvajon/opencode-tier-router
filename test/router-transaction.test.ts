@@ -7,7 +7,7 @@ import { createRouter, type RouterDeps } from "../src/router";
 import { createSessionStateStore } from "../src/session-state";
 import { createConfirmation, type ConfirmationClient, type ConfirmResult, type Proposal } from "../src/confirmation";
 import type { RoutingEvent, StoredSession } from "../src/types";
-import { fakeDeps } from "./helpers";
+import { fakeDeps, TEST_FALLBACK_TIER, TEST_KIND_MINIMUM, TEST_TIERS } from "./helpers";
 
 function fixture() {
   const base = fakeDeps({ jev: { index: 3, kind: "implement", confidence: 0.9, costUsd: 0 } });
@@ -272,7 +272,7 @@ test("refusal survives config store restart but changed config, turn or target p
   const dir = mkdtempSync(join(tmpdir(), "routing-config-"));
   try {
     const path = join(dir, "config.json");
-    const config = { ...defaultsJson(), feedback: "confirmation" };
+    const config = { ...defaultsJson(), tiers: TEST_TIERS, kindMinimumTier: TEST_KIND_MINIMUM, fallbackTier: TEST_FALLBACK_TIER, feedback: "confirmation" };
     expect(await writeConfigFile(path, config)).toEqual({ ok: true });
     let configStore = await openConfigStore({ path, options: {} });
     configStore.refresh(true);

@@ -12,6 +12,14 @@ test("les défauts et la sérialisation incluent feedback", () => {
   expect(documentOf(parseConfigObject({ feedback: "confirmation" })).feedback).toBe("confirmation");
 });
 
+test("le document initial reprend les paliers et les minimums du parseur", () => {
+  const doc = defaultsJson();
+  const config = parseConfigObject(doc);
+  expect(doc.tiers).toEqual(config.tiers);
+  expect(doc.kindMinimumTier).toEqual(config.kindMinimumTier);
+  expect(doc.fallbackTier).toBe(config.fallbackTier);
+});
+
 test("lit un ancien fichier sans feedback sans le modifier", async () => {
   const path = join(dir(), "config.json");
   const original = JSON.stringify({ version: 1, mode: "shadow" });
