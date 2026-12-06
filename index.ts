@@ -191,6 +191,7 @@ export default Plugin.define({
       tiers: () => currentTiers,
       ledger,
       log,
+      spend: () => ledger.snapshot(),
       decisions: async (request) => {
         const apiRequest = { ...request, model: Schema.decodeUnknownSync(Model.Ref)(request.model) } as Parameters<typeof ctx.experimental.generate.decisions>[0];
         const result = await Effect.runPromise(ctx.experimental.generate.decisions(apiRequest));

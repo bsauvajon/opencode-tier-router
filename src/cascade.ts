@@ -3,7 +3,7 @@ import type { DecisionPart, DecisionResult } from "./jev";
 import { parseModel } from "./jev";
 import { estimateStepCost, type StepTokens } from "./policy";
 import type { SpendLedger } from "./spend";
-import type { RouterConfig, Tier, TierInfo } from "./types";
+import type { RouterConfig, Spend, Tier, TierInfo } from "./types";
 
 export interface CascadeHttpEvent {
   readonly sessionID: string;
@@ -37,6 +37,7 @@ export interface CascadeDeps {
   tiers: () => TierInfo[];
   ledger: SpendLedger;
   log: (entry: Record<string, unknown>) => void;
+  spend: () => Spend;
   decisions: (input: {
     model: { providerID: string; id: string };
     input: DecisionPart[];
@@ -270,6 +271,27 @@ export function createCascade(deps: CascadeDeps): Cascade {
     const draftIndex = tiers.findIndex((tier) => tier.tier.model === event.model.id);
     if (draftIndex < 0) return;
     const draft = tiers[draftIndex];
+
+    const spend = deps.spend();
+    const daily = config.budget.dailyUsd;
+    const monthly = config.budget.monthlyUsd;
+    const overSoft =
+      (daily !== undefined && spend.todayUsd >= daily * config.budget.softRatio) ||
+      (monthly !== undefined && spend.monthUsd >= monthly * config.budget.softRatio);
+    if (overSoft) {
+      deps.log({
+        at: new Date(deps.now()).toISOString(),
+        source: "cascade-budget",
+        sessionID: event.sessionID,
+        draftTier: draft.tier.name,
+        draftModel: draft.tier.model,
+        spendTodayUsd: spend.todayUsd,
+        spendMonthUsd: spend.monthUsd,
+        softRatio: config.budget.softRatio,
+        skipped: true,
+      });
+      return;
+    }
 
     let buffered = "";
     try {

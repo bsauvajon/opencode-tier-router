@@ -66,11 +66,14 @@ interface FakeOptions {
   fetchImpl?: typeof fetch;
   draftIndex?: number;
   gateDelayMs?: number;
+  budget?: { dailyUsd?: number; monthlyUsd?: number; softRatio?: number };
+  spend?: { todayUsd: number; monthUsd: number };
 }
 
 function fake(options: FakeOptions = {}) {
   const base = parseConfig({
     tiers: TEST_TIERS,
+    budget: options.budget,
     cascade: {
       mode: options.mode ?? "auto",
       targetTier: options.targetTier ?? "pro",
@@ -81,6 +84,7 @@ function fake(options: FakeOptions = {}) {
   }).config;
   const config = () => {
     const current = { ...base, cascade: { ...base.cascade } };
+    if (options.budget) current.budget = { ...current.budget, ...options.budget };
     return current as RouterConfig;
   };
   const records: Array<{ id: string; costUsd: number }> = [];
@@ -93,10 +97,11 @@ function fake(options: FakeOptions = {}) {
     tiers: tierInfos,
     ledger: {
       record: (entry) => records.push({ id: entry.id, costUsd: entry.costUsd }),
-      snapshot: () => ({ todayUsd: 0, monthUsd: 0 }),
+      snapshot: () => options.spend ?? { todayUsd: 0, monthUsd: 0 },
       daily: () => [],
     },
     log: (entry) => logs.push(entry),
+    spend: () => options.spend ?? { todayUsd: 0, monthUsd: 0 },
     decisions: async (input) => {
       gateCalls += 1;
       decisionsInput.push(input);
@@ -196,6 +201,37 @@ test("askGate seuille la probability et captura le coût", async () => {
   expect(verdict?.costUsd).toBe(0.0001);
   expect(f.decisionsInput[0].questions[0].name).toBe("sufficient");
   expect(f.decisionsInput[0].input.map((part: any) => part.text)).toEqual(["tâche", "draft"]);
+});
+
+test("au-dessus du seuil souple, ni gate ni escalade", async () => {
+  const f = fake({ budget: { dailyUsd: 5, softRatio: 0.7 }, spend: { todayUsd: 3.5, monthUsd: 3.5 }, probability: 0.1 });
+  const event = f.event(sse());
+  await createCascade(f.deps).onHttpResponse(event);
+  expect(f.gateCalls).toBe(0);
+  expect(f.fetchCalls).toBe(0);
+  expect(f.logs[0].source).toBe("cascade-budget");
+  expect(f.logs[0].skipped).toBe(true);
+  expect(f.records).toEqual([]);
+});
+
+test("sous le seuil souple, le gate et l'escalade restent actifs", async () => {
+  const f = fake({ budget: { dailyUsd: 5, softRatio: 0.7 }, spend: { todayUsd: 3.49, monthUsd: 3.49 }, probability: 0.1 });
+  await createCascade(f.deps).onHttpResponse(f.event(sse()));
+  expect(f.gateCalls).toBe(1);
+  expect(f.fetchCalls).toBe(1);
+});
+
+test("un budget mensuel seul arrête aussi la cascade", async () => {
+  const f = fake({ budget: { monthlyUsd: 100, softRatio: 0.7 }, spend: { todayUsd: 0, monthUsd: 70 } });
+  await createCascade(f.deps).onHttpResponse(f.event(sse()));
+  expect(f.gateCalls).toBe(0);
+  expect(f.logs[0].source).toBe("cascade-budget");
+});
+
+test("sans budget, la cascade n'est jamais arrêtée", async () => {
+  const f = fake({ spend: { todayUsd: 999, monthUsd: 999 }, probability: 0.1 });
+  await createCascade(f.deps).onHttpResponse(f.event(sse()));
+  expect(f.gateCalls).toBe(1);
 });
 
 test("mode off : aucun gate, aucune écriture", async () => {
