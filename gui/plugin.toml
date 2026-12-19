@@ -1,0 +1,8 @@
+#:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
+id = "tier-router"
+name = "Tier Router"
+version = "0.1.1"
+contract = "1.22"
+entry = "init.ts"
+description = "Model and effort routing for the auto model"
+capabilities = ["server-rpc"]

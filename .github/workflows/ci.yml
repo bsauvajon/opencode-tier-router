@@ -27,4 +27,5 @@ jobs:
           package-manager-cache: false
       - run: bun install --frozen-lockfile
       - run: bunx tsc --noEmit
+      - run: bunx tsc --noEmit -p gui
       - run: bun test

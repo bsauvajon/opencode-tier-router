@@ -8,10 +8,14 @@ const REQUIRED = [
   "index.ts",
   "src/tui.ts",
   "src/rpc.ts",
-  "dist/gui-experimental.cjs",
+  "gui/plugin.toml",
+  "gui/init.ts",
+  "gui/feedback.ts",
+  "gui/locales/en.json",
+  "gui/locales/fr.json",
 ];
 
-const EXCLUDED = ["test/", "docs/", "node_modules/", ".github/", "bun.lock", "tsconfig.json", "vite.config.ts"];
+const EXCLUDED = ["test/", "docs/", "node_modules/", ".github/", "bun.lock", "tsconfig.json"];
 
 async function packedFiles(): Promise<string[]> {
   const proc = Bun.spawn(["npm", "pack", "--dry-run", "--json"], { stdout: "pipe", stderr: "pipe" });
@@ -36,15 +40,18 @@ test("le paquet npm est publiable", async () => {
   expect(pkg.dependencies["@opencode/client"]).toBeDefined();
   expect(pkg.dependencies["effect"]).toBeDefined();
   expect(pkg.dependencies["solid-js"]).toBeDefined();
+  expect(pkg.exports["./gui-experimental"]).toBe("./gui/plugin.toml");
 });
 
 test("le paquet npm contient toutes les parties du plugin", async () => {
   const files = await packedFiles();
   for (const entry of REQUIRED) expect(files).toContain(entry);
-  const sources = readdirSync("src", { recursive: true })
-    .map((entry) => `src/${String(entry)}`)
-    .filter((entry) => statSync(entry).isFile());
-  for (const source of sources) expect(files).toContain(source);
+  for (const directory of ["src", "gui"]) {
+    const sources = readdirSync(directory, { recursive: true })
+      .map((entry) => `${directory}/${String(entry)}`)
+      .filter((entry) => statSync(entry).isFile());
+    for (const source of sources) expect(files).toContain(source);
+  }
 });
 
 test("le paquet npm n'embarque ni tests, ni docs, ni outillage", async () => {
