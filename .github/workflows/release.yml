@@ -22,6 +22,7 @@ jobs:
           package-manager-cache: false
       - run: bun install --frozen-lockfile
       - run: bunx tsc --noEmit
+      - run: bunx tsc --noEmit -p gui
       - run: bun test
       - name: Check tag matches package version
         run: |
@@ -30,8 +31,6 @@ jobs:
             echo "tag $GITHUB_REF_NAME does not match package.json version $expected" >&2
             exit 1
           fi
-      - run: bun run build
-      - run: git diff --exit-code -- dist/
 
   publish:
     needs: verify
@@ -63,7 +62,7 @@ jobs:
             -o "opencode-tier-router-$GITHUB_REF_NAME.tar.gz" "$GITHUB_REF_NAME"
       - name: Verify archive
         run: |
-          for entry in package.json index.ts src/tui.ts src/rpc.ts dist/gui-experimental.cjs bun.lock; do
+          for entry in package.json index.ts src/tui.ts src/rpc.ts gui/plugin.toml gui/init.ts gui/feedback.ts gui/locales/en.json gui/locales/fr.json bun.lock; do
             tar -tzf "opencode-tier-router-$GITHUB_REF_NAME.tar.gz" \
               | grep -qx "opencode-tier-router/$entry" \
               || { echo "missing $entry in archive" >&2; exit 1; }

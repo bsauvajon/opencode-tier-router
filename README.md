@@ -153,14 +153,11 @@ An invalid configuration at startup blocks routing and reports the error. After 
 valid configuration has loaded, an invalid reload keeps the last valid one and
 reports the error. The settings page reports tiers that fail catalogue validation.
 
-After changing anything under `src/gui/`, rebuild the bundle and reload:
-
-```bash
-bun run build && opencode reload
-```
-
-`dist/gui-experimental.cjs` is committed because a symlinked local plugin has no
-build step of its own; `bun test` compares its content with a fresh in-memory build.
+The Desktop part is a Psychoscript folder (`gui/plugin.toml` + `gui/init.ts`,
+contract `1.22`, capability `server-rpc`) loaded directly by OpenCode Desktop
+2.6 and later; the server exposes the settings through the existing RPC. Editing
+the files under `gui/` reloads the plugin in place when the app runs with
+`--plugin-hot`.
 
 ## Default tiers
 
@@ -338,16 +335,16 @@ As a result the budget remains an **estimate**, not an invoice.
   persists; after the session is loaded, `/tier-router` reports the unavailable
   identity instead of claiming there was no routed request. Before the session is
   loaded, the command only reports that routing status is unavailable.
-- The settings screen uses the experimental GUI plugin API (`./gui-experimental`); a rename there can break the page until the plugin is updated.
+- The settings screen uses the experimental OpenCode Desktop GUI plugin API (`./gui-experimental` points at `gui/plugin.toml`, contract `1.22`); a change there can break the page until the plugin is updated. Legacy Electron `.cjs` GUI bundles are no longer loaded by OpenCode Desktop 2.6.
 - `experimental.model.resolve` and `experimental.generate.decisions` are marked
   experimental: an OpenCode change can break the integration.
 - The `auto` alias is re-added on every transform reload; a refresh of the
   managed catalogue can make it disappear for a few seconds.
 - One Jev call per step (up to 4 per turn). No per-turn cache yet.
 - The spend ledger is append-only and never pruned.
-- Interactive acceptance on OpenCode 2.4.2 has not been performed for Desktop,
-  terminal, web or standalone. The locally available OpenCode 2.4.5 is not a
-  substitute for that validation.
+- Interactive acceptance in a live OpenCode Desktop window has not been performed.
+  Headless OpenCode 2.6.4 verification covers plugin loading (`--plugin-index`) and
+  settings page rendering; the RPC, saving and routing side are covered by unit tests.
 
 ## Development
 
